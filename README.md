@@ -7,6 +7,82 @@ search past episodes (journal) on demand.
 > Fork of [joshuadavidthomas/opencode-agent-memory](https://github.com/joshuadavidthomas/opencode-agent-memory)
 > v0.3.1 (MIT, Josh Thomas), maintained by nz12two. Original LICENSE and attribution preserved.
 
+## For AI agents — read this first
+
+You are probably an agent installing or operating this for a human. The
+human path is below; this section is the contract you actually need.
+
+### Install checklist (in order)
+
+1. `git clone https://github.com/nz12two/opencode-agent-memory.git`, then
+   `bun install` and `bun run build` inside it.
+2. Register the **absolute path** in `~/.config/opencode/opencode.jsonc`:
+   `"plugin": ["<absolute-path-to>/opencode-agent-memory"]`.
+3. Restart OpenCode — plugins load at boot only.
+4. Smoke test: `memory_list` answers; write a throwaway block with
+   `memory_set`, read it back with `memory_get`, retire it with
+   `memory_archive`; `journal_write` + `journal_read` round-trip (journal is
+   **opt-in**: needs `journal.enabled` in config, see below);
+   `memory_doctor` reports no errors.
+5. Embeddings are an optional peer dependency. A plain `bun install` does
+   not fetch `@huggingface/transformers` or any model, and search falling
+   back to BM25 is **expected behavior, not a defect** — do not "fix" it
+   unless the human asked for semantic search.
+
+Verify locally before declaring done: `bun run test` and
+`bun run typecheck` from the repo root, both green.
+
+### Operating contract
+
+- **Durable fact about the owner/project** → `memory_search` first
+  (anti-duplicate), then `memory_set` / `memory_replace`, at the moment you
+  learn it — not at session end.
+- **Dated episode** (decision, bug, lesson, correction) →
+  `journal_write`; recall with `journal_search` / `journal_read`.
+- **`inject: true` blocks** arrive in context automatically; keep them tiny
+  (they cost tokens every turn). **`inject: false` blocks** are catalog-only
+  (label + description) — load with `memory_get(label, scope)` when the
+  topic or active project matches.
+- **Scopes**: global blocks live in `~/.config/opencode/memory/`; project
+  blocks in `.opencode/memory/` (auto-gitignored). A `proj-*` block on-demand
+  is loaded only when that project is active — do not assume it is in
+  context.
+- **Consolidation (journal dreaming, stingy)**: only when a consolidation
+  marker says ≥5 journal entries are pending. Then read the pending entries,
+  promote at most the durable facts into blocks with small
+  `memory_replace` deltas, and call `journal_mark_consolidated`. No marker,
+  no dreaming.
+- Correct in place with `memory_replace`; never append duplicates; never
+  delete a block because it "looks stale" — archive it or record what you
+  observed.
+- Only durable, owner-stated facts that change future answers. No logs, no
+  loose inferences, nothing the code/git already answers.
+- Sensitive personal data only with the owner's explicit consent, minimum
+  necessary.
+- **Never narrate what you stored.** Just use it.
+
+Paste-ready policy for your `AGENTS.md`: see "Teach your agent the rules"
+below — that block is written to be copied verbatim.
+
+### Where things live
+
+| What | Where |
+|---|---|
+| Global blocks | `~/.config/opencode/memory/` |
+| Project blocks | `<project>/.opencode/memory/` |
+| Config | `~/.config/opencode/agent-memory.json` (copy `agent-memory.example.json`) |
+| Key switches | `memory.enabled`, `memory.disable_global`, `journal.enabled`, `journal.tags` |
+
+### Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Block never reaches context | `inject: false` (catalog-only by design) or broken frontmatter | Load via `memory_get(label, scope)`; run `memory_doctor` |
+| Journal tools missing | Journal is opt-in | Set `journal.enabled` in `agent-memory.json`, restart |
+| "Oversized" warnings | Block over its `chars_limit` | `memory_oversized` lists them; compact with `memory_replace` or raise the limit intentionally |
+| Weak search ranking | Embeddings not installed — BM25 fallback is active | Expected. Enable embeddings only if the human wants semantic search |
+| Duplicate blocks about the same fact | Wrote without searching first | `memory_search` before every write; merge with `memory_replace`, retire the spare with `memory_archive` |
+
 ## What this fork adds over upstream 0.3.1
 
 - **Hybrid memory search** — BM25 ranking blended with the upstream score (tokenized, accent-aware),
