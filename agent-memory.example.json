@@ -1,0 +1,19 @@
+{
+  "memory": {
+    "enabled": true,
+    "disable_global": false
+  },
+  "journal": {
+    "enabled": true,
+    "tags": [
+      {
+        "name": "bug",
+        "description": "root cause and fix"
+      },
+      {
+        "name": "decisao",
+        "description": "decision taken and why"
+      }
+    ]
+  }
+}

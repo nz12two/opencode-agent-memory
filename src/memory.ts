@@ -1,0 +1,473 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import * as yaml from "js-yaml";
+import { z } from "zod";
+
+import { atomicWriteFile, buildFrontmatterDocument, createKeyedLock, splitFrontmatter } from "./frontmatter";
+import { getDefaultDescription } from "./letta";
+
+export type MemoryScope = "global" | "project";
+
+export type MemoryBlock = {
+  scope: MemoryScope;
+  label: string;
+  description: string;
+  limit: number;
+  readOnly: boolean;
+  inject: boolean;
+  value: string;
+  filePath: string;
+  lastModified: Date;
+};
+
+
+const FrontmatterSchema = z.looseObject({
+  label: z.string().min(1).optional(),
+  description: z.string().optional(),
+  limit: z.number().int().positive().optional(),
+  read_only: z.boolean().optional(),
+  inject: z.boolean().optional(),
+});
+
+type ParsedFrontmatter = z.infer<typeof FrontmatterSchema>;
+
+function parseFrontmatter(frontmatterText: string | undefined): ParsedFrontmatter {
+  if (!frontmatterText) {
+    return {};
+  }
+
+  const loaded = yaml.load(frontmatterText);
+  const parsed = FrontmatterSchema.safeParse(loaded);
+  if (!parsed.success) {
+    throw new Error(`Invalid frontmatter: ${parsed.error.message}`);
+  }
+
+  return parsed.data;
+}
+
+const DEFAULT_LIMIT = 5000;
+
+async function readBlockFile(
+  scope: MemoryScope,
+  filePath: string,
+): Promise<MemoryBlock> {
+  const [raw, stats] = await Promise.all([
+    fs.readFile(filePath, "utf-8"),
+    fs.stat(filePath),
+  ]);
+  const { frontmatterText, body } = splitFrontmatter(raw);
+  const fm = parseFrontmatter(frontmatterText);
+
+  const label = (fm.label ?? path.basename(filePath, path.extname(filePath))).trim();
+  const description = (fm.description && fm.description.trim().length > 0
+    ? fm.description
+    : getDefaultDescription(label)).trim();
+  const limit = fm.limit ?? DEFAULT_LIMIT;
+  const readOnly = (fm.read_only ?? false) === true;
+  const inject = (fm.inject ?? true) === true;
+
+  return {
+    scope,
+    label,
+    description,
+    limit,
+    readOnly,
+    inject,
+    value: body.trim(),
+    filePath,
+    lastModified: stats.mtime,
+  };
+}
+
+async function writeBlockFile(
+  filePath: string,
+  block: Pick<MemoryBlock, "label" | "description" | "limit" | "readOnly" | "inject" | "value">,
+): Promise<void> {
+  const frontmatter: Record<string, unknown> = {
+    label: block.label,
+    description: block.description,
+    limit: block.limit,
+    read_only: block.readOnly,
+  };
+  if (block.inject === false) frontmatter.inject = false;
+  const content = buildFrontmatterDocument(frontmatter, block.value);
+
+  await atomicWriteFile(filePath, content);
+}
+
+function validateLabel(label: string): string {
+  const trimmed = label.trim();
+  if (!/^[a-z0-9][a-z0-9-_]{1,60}$/i.test(trimmed)) {
+    throw new Error(
+      `Invalid label "${label}". Use letters/numbers/dash/underscore (2-61 chars).`,
+    );
+  }
+  return trimmed;
+}
+
+function notFoundError(
+  scope: MemoryScope,
+  label: string,
+  current: string,
+  oldText: string,
+  editIndex?: number,
+): Error {
+  const which = editIndex === undefined ? "" : ` (edit #${editIndex + 1})`;
+  return new Error(
+    `Old text not found in ${scope}:${label}${which}.\n` +
+      `Searched for:\n${oldText}\n\n` +
+      `Current value of ${scope}:${label} (chars=${current.length}):\n${current}`,
+  );
+}
+
+export type MemoryWriteResult = {
+  scope: MemoryScope;
+  label: string;
+  chars: number;
+  limit: number;
+  overage: number;
+};
+
+export type MemoryEdit = { oldText: string; newText: string };
+
+export type MemoryStore = {
+  ensureSeed(): Promise<void>;
+  listBlocks(scope: MemoryScope | "all"): Promise<MemoryBlock[]>;
+  getBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
+  setBlock(
+    scope: MemoryScope,
+    label: string,
+    value: string,
+    opts?: { description?: string; limit?: number; inject?: boolean },
+  ): Promise<MemoryWriteResult>;
+  replaceInBlock(
+    scope: MemoryScope,
+    label: string,
+    oldText: string,
+    newText: string,
+    opts?: { limit?: number; inject?: boolean },
+  ): Promise<MemoryWriteResult>;
+  replaceManyInBlock(
+    scope: MemoryScope,
+    label: string,
+    edits: MemoryEdit[],
+    opts?: { limit?: number; inject?: boolean },
+  ): Promise<MemoryWriteResult>;
+  archiveBlock(
+    scope: MemoryScope,
+    label: string,
+  ): Promise<{ scope: MemoryScope; label: string; archivedPath: string }>;
+};
+
+const SEED_BLOCKS: Array<{ scope: MemoryScope; label: string }> = [
+  { scope: "global", label: "persona" },
+  { scope: "global", label: "human" },
+  { scope: "project", label: "project" },
+];
+
+function scopeDir(projectDirectory: string, scope: MemoryScope): string {
+  return scope === "global"
+    ? path.join(os.homedir(), ".config", "opencode", "memory")
+    : path.join(projectDirectory, ".opencode", "memory");
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureGitignore(projectDirectory: string): Promise<void> {
+  const memoryDir = path.join(projectDirectory, ".opencode", "memory");
+  const gitignorePath = path.join(memoryDir, ".gitignore");
+
+  await fs.mkdir(memoryDir, { recursive: true });
+
+  if (await exists(gitignorePath)) {
+    return;
+  }
+
+  await fs.writeFile(gitignorePath, "*\n", "utf-8");
+}
+
+function stableSortBlocks(blocks: MemoryBlock[]): MemoryBlock[] {
+  // Stable ordering for prompt caching (if provider supported).
+  // Prefer a small set of canonical blocks first.
+  const priority = (block: MemoryBlock): [number, string] => {
+    if (block.scope === "global" && block.label === "persona") return [0, block.label];
+    if (block.scope === "global" && block.label === "human") return [1, block.label];
+    if (block.scope === "project" && block.label === "project") return [2, block.label];
+
+    const scopeBase = block.scope === "global" ? 10 : 20;
+    return [scopeBase, block.label];
+  };
+
+  blocks.sort((a, b) => {
+    const [pa, la] = priority(a);
+    const [pb, lb] = priority(b);
+    if (pa !== pb) return pa - pb;
+    return la.localeCompare(lb);
+  });
+
+  return blocks;
+}
+
+export type MemoryStoreOptions = {
+  disableGlobal?: boolean;
+  // Called when a block file cannot be parsed, instead of the block silently
+  // disappearing from listings/injection.
+  onInvalidBlock?: (filePath: string, error: unknown) => void;
+};
+
+export function createMemoryStore(
+  projectDirectory: string,
+  storeOpts?: MemoryStoreOptions,
+): MemoryStore {
+  const disableGlobal = storeOpts?.disableGlobal === true;
+
+  function assertGlobalAllowed(scope: MemoryScope): void {
+    if (disableGlobal && scope === "global") {
+      throw new Error(
+        "Global memory scope is disabled. Only project-scoped memory blocks are available.",
+      );
+    }
+  }
+
+  const onInvalidBlock = storeOpts?.onInvalidBlock;
+  // Serializes read-modify-write cycles per block file within this process:
+  // without it, two concurrent replaces read the same value and the second
+  // write silently clobbers the first edit.
+  const writeLock = createKeyedLock();
+
+  return {
+    async ensureSeed() {
+      await ensureGitignore(projectDirectory);
+
+      for (const seed of SEED_BLOCKS) {
+        if (disableGlobal && seed.scope === "global") {
+          continue;
+        }
+
+        const dir = scopeDir(projectDirectory, seed.scope);
+        await fs.mkdir(dir, { recursive: true });
+
+        const filePath = path.join(dir, `${seed.label}.md`);
+        if (await exists(filePath)) {
+          continue;
+        }
+
+        await writeBlockFile(filePath, {
+          label: seed.label,
+          description: "",
+          limit: 5000,
+          readOnly: false,
+          inject: true,
+          value: "",
+        });
+      }
+    },
+
+    async listBlocks(scope) {
+      let scopes: MemoryScope[];
+      if (scope === "all") {
+        scopes = disableGlobal ? ["project"] : ["global", "project"];
+      } else {
+        if (disableGlobal && scope === "global") {
+          return [];
+        }
+        scopes = [scope];
+      }
+      const blocks: MemoryBlock[] = [];
+
+      for (const s of scopes) {
+        const dir = scopeDir(projectDirectory, s);
+        if (!(await exists(dir))) {
+          continue;
+        }
+
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isFile() && entry.name.endsWith(".md")) {
+            const filePath = path.join(dir, entry.name);
+            try { blocks.push(await readBlockFile(s, filePath)); } catch (err) { onInvalidBlock?.(filePath, err); }
+            continue;
+          }
+          // one-level subdir (e.g. projects/*.md) for on-demand project blocks
+          if (entry.isDirectory() && !entry.name.startsWith(".")) {
+            const sub = path.join(dir, entry.name);
+            try {
+              const subEntries = await fs.readdir(sub, { withFileTypes: true });
+              for (const se of subEntries) {
+                if (!se.isFile() || !se.name.endsWith(".md")) continue;
+                const subFilePath = path.join(sub, se.name);
+                try { blocks.push(await readBlockFile(s, subFilePath)); } catch (err) { onInvalidBlock?.(subFilePath, err); }
+              }
+            } catch { /* ignore */ }
+          }
+        }
+      }
+
+      return stableSortBlocks(blocks)
+    },
+
+    async getBlock(scope, label) {
+      assertGlobalAllowed(scope);
+      const safeLabel = validateLabel(label);
+      const dir = scopeDir(projectDirectory, scope);
+      const direct = path.join(dir, `${safeLabel}.md`);
+      if (await exists(direct)) return readBlockFile(scope, direct);
+      // search one-level subdirs
+      if (await exists(dir)) {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+          const candidate = path.join(dir, entry.name, `${safeLabel}.md`);
+          if (await exists(candidate)) return readBlockFile(scope, candidate);
+          // fallback: match by frontmatter label
+          try {
+            const sub = await fs.readdir(path.join(dir, entry.name), { withFileTypes: true });
+            for (const se of sub) {
+              if (!se.isFile() || !se.name.endsWith(".md")) continue;
+              const fp = path.join(dir, entry.name, se.name);
+              try {
+                const b = await readBlockFile(scope, fp);
+                if (b.label === safeLabel) return b;
+              } catch { /* ignore */ }
+            }
+          } catch { /* ignore */ }
+        }
+      }
+      throw new Error(`Memory block not found: ${scope}:${safeLabel}`);
+    },
+
+    async setBlock(scope, label, value, opts) {
+      assertGlobalAllowed(scope);
+      const safeLabel = validateLabel(label);
+      const dir = scopeDir(projectDirectory, scope);
+      await fs.mkdir(dir, { recursive: true });
+
+      // Resolve the target path first (an existing block may live in a
+      // subdir), then re-read metadata inside the per-file lock so defaults
+      // (limit/inject/readOnly) come from the latest on-disk state.
+      let filePath = path.join(dir, `${safeLabel}.md`);
+      if (!(await exists(filePath))) {
+        try { filePath = (await this.getBlock(scope, safeLabel)).filePath; } catch { /* new block at direct path */ }
+      }
+
+      return writeLock(path.resolve(filePath), async () => {
+        const existing: MemoryBlock | undefined = (await exists(filePath)) ? await readBlockFile(scope, filePath) : undefined;
+
+        if (existing?.readOnly) {
+          throw new Error(`Memory block is read-only: ${scope}:${safeLabel}`);
+        }
+
+        const description = (opts?.description ?? existing?.description ?? "").trim();
+        const limit = opts?.limit ?? existing?.limit ?? 5000;
+
+        await writeBlockFile(filePath, {
+          label: safeLabel,
+          description,
+          limit,
+          readOnly: existing?.readOnly ?? false,
+          inject: opts?.inject ?? existing?.inject ?? true,
+          value,
+        });
+
+        return {
+          scope,
+          label: safeLabel,
+          chars: value.length,
+          limit,
+          overage: Math.max(0, value.length - limit),
+        };
+      });
+    },
+
+    async replaceInBlock(scope, label, oldText, newText, opts) {
+      return this.replaceManyInBlock(scope, label, [{ oldText, newText }], opts);
+    },
+
+    async replaceManyInBlock(scope, label, edits, opts) {
+      assertGlobalAllowed(scope);
+      const located = await this.getBlock(scope, label);
+
+      // Re-read inside the per-file lock: concurrent replaces must apply to
+      // the latest value, not clobber each other from a stale snapshot.
+      return writeLock(path.resolve(located.filePath), async () => {
+        const block = await this.getBlock(scope, label);
+        if (block.readOnly) {
+          throw new Error(`Memory block is read-only: ${scope}:${block.label}`);
+        }
+
+        if (edits.length === 0) {
+          throw new Error(`No edits provided for ${scope}:${block.label}.`);
+        }
+
+        let next = block.value;
+        for (const [index, edit] of edits.entries()) {
+          if (edit.oldText.length === 0) {
+            throw new Error(`Edit #${index + 1} has an empty oldText for ${scope}:${block.label}.`);
+          }
+          const occurrences = next.split(edit.oldText).length - 1;
+          if (occurrences === 0) {
+            throw notFoundError(scope, block.label, next, edit.oldText, index);
+          }
+          if (occurrences > 1) {
+            throw new Error(
+              `Edit #${index + 1} oldText occurs ${occurrences} times in ${scope}:${block.label}; ` +
+              `add more context so it matches exactly one place.`,
+            );
+          }
+          // Function replacer: a string replacement would interpret $&, $1,
+          // $` and $' in newText as substitution patterns and corrupt it.
+          next = next.replace(edit.oldText, () => edit.newText);
+        }
+
+        const limit = opts?.limit ?? block.limit;
+
+        await writeBlockFile(block.filePath, {
+          label: block.label,
+          description: block.description,
+          limit,
+          readOnly: block.readOnly,
+          inject: opts?.inject ?? block.inject,
+          value: next,
+        });
+
+        return {
+          scope,
+          label: block.label,
+          chars: next.length,
+          limit,
+          overage: Math.max(0, next.length - limit),
+        };
+      });
+    },
+
+    async archiveBlock(scope, label) {
+      assertGlobalAllowed(scope);
+      const located = await this.getBlock(scope, label);
+
+      return writeLock(path.resolve(located.filePath), async () => {
+        const block = await this.getBlock(scope, label);
+        if (block.readOnly) {
+          throw new Error(`Memory block is read-only: ${scope}:${block.label}`);
+        }
+
+        // Dot-directory so listBlocks/getBlock skip the archived files.
+        const archiveDir = path.join(path.dirname(block.filePath), ".archive");
+        await fs.mkdir(archiveDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 17);
+        const archivedPath = path.join(archiveDir, `${block.label}-${stamp}.md`);
+        await fs.rename(block.filePath, archivedPath);
+
+        return { scope, label: block.label, archivedPath };
+      });
+    },
+  };
+}

@@ -1,0 +1,299 @@
+import { Plugin } from "@opencode/plugin";
+import type { SessionContext } from "@opencode/plugin/promise/session";
+import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
+
+import { generateEmbedding } from "./embeddings";
+import {
+  buildJournalSystemNote,
+  createJournalStore,
+  loadConfig,
+} from "./journal";
+import { createMemoryStore } from "./memory";
+import { renderMemoryBlocks } from "./prompt";
+import { createSnapshotStore } from "./snapshot";
+import {
+  JournalMarkConsolidated,
+  JournalRead,
+  JournalSearch,
+  JournalWrite,
+  MemoryArchive,
+  MemoryDoctor,
+  MemoryGet,
+  MemoryList,
+  MemoryOversized,
+  MemoryReplace,
+  MemorySearch,
+  MemorySet,
+} from "./tools";
+import type { JournalContext } from "./tools";
+
+const MemoryPlugin = Plugin.define({
+  id: "opencode-agent-memory",
+  async setup(ctx) {
+    const directory = ctx.location.directory;
+    const config = await loadConfig(undefined, (message) => {
+      console.warn(`[opencode-agent-memory] ${message}`);
+    });
+    const memoryEnabled = config.memory?.enabled !== false;
+    const disableGlobal = config.memory?.disable_global === true;
+
+    // Invalid blocks are reported once per file per process: listBlocks runs
+    // on every context injection, and a warning per call would spam the log.
+    const warnedInvalidBlocks = new Set<string>();
+    const store = memoryEnabled
+      ? createMemoryStore(directory, {
+          disableGlobal,
+          onInvalidBlock: (filePath, error) => {
+            if (warnedInvalidBlocks.has(filePath)) return;
+            warnedInvalidBlocks.add(filePath);
+            console.warn(
+              `[opencode-agent-memory] Skipping invalid memory block ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        })
+      : undefined;
+    const snapshots = store
+      ? createSnapshotStore(undefined, JSON.stringify({ directory, disableGlobal }))
+      : undefined;
+    if (store) {
+      await store.ensureSeed();
+      await snapshots!.purge().catch((error) => {
+        console.warn("[opencode-agent-memory] Could not purge stale memory snapshots", error);
+      });
+    }
+
+    // Journal: opt-in via ~/.config/opencode/agent-memory.json
+    const journalEnabled = config.journal?.enabled === true;
+
+    // Keep request metadata isolated when multiple sessions run concurrently.
+    const journalModels = new Map<string, { model: string; provider: string }>();
+    const journalCtx: JournalContext = {
+      directory,
+      getModel: (sessionID) => journalModels.get(sessionID),
+    };
+    let eventsAbort: AbortController | undefined;
+    let eventsTask: Promise<void> | undefined;
+
+    const tools: ToolInfo[] = store
+      ? [
+          MemoryList(store, { disableGlobal }),
+          MemoryGet(store, { disableGlobal }),
+          MemorySet(store, { disableGlobal }),
+          MemoryReplace(store, { disableGlobal }),
+          MemoryOversized(store, { disableGlobal }),
+          MemorySearch(store, { disableGlobal }),
+          MemoryArchive(store, { disableGlobal }),
+          MemoryDoctor(store, { disableGlobal }),
+        ]
+      : [];
+    let journalSystemNote = "";
+    let journalStore: ReturnType<typeof createJournalStore> | undefined;
+
+    if (journalEnabled) {
+      void generateEmbedding("warmup").catch(() => {});
+      journalStore = createJournalStore();
+      tools.push(
+        JournalWrite(journalStore, journalCtx),
+        JournalRead(journalStore),
+        JournalSearch(journalStore),
+        JournalMarkConsolidated(journalStore),
+      );
+      journalSystemNote = buildJournalSystemNote(config.journal?.tags);
+    }
+
+    // Auto-capture: journal sem captura vira intencao (medido 2026-12-15:
+    // 35h sem um arquivo novo porque so o agente chamava journal_write).
+    // Todo turno completo vira episodio minimo (textos truncados, sem tool
+    // results), deduplicado pela ultima mensagem assistant da sessao.
+    const lastCapturedTurn = new Map<string, string>();
+    const captureWarned = new Set<string>();
+    const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+    const autoCaptureTurn = async (sessionID: string): Promise<void> => {
+      if (!journalStore || !sessionID) return;
+      try {
+        const history = (await ctx.session.context({ sessionID })) as unknown as Array<
+          Record<string, unknown>
+        >;
+        const itemText = (m: Record<string, unknown>): string => {
+          if (typeof m.text === "string") return m.text;
+          if (typeof m.content === "string") return m.content;
+          const parts = (Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []) as Array<
+            Record<string, unknown>
+          >;
+          return parts
+            .filter((p) => p.type === "text" && typeof p.text === "string")
+            .map((p) => p.text as string)
+            .join("");
+        };
+        const itemRole = (m: Record<string, unknown>) =>
+          typeof m.type === "string" ? m.type : typeof m.role === "string" ? m.role : "";
+        let userIdx = -1;
+        let userText = "";
+        let asstIdx = -1;
+        let asstText = "";
+        let asstId = "";
+        history.forEach((m, i) => {
+          const role = itemRole(m);
+          const text = itemText(m).trim();
+          if (!text) return;
+          if (role === "user") {
+            userIdx = i;
+            userText = text;
+          } else if (role === "assistant" && i > userIdx) {
+            asstIdx = i;
+            asstText = text;
+            asstId = typeof m.id === "string" ? m.id : "";
+          }
+        });
+        if (asstIdx < 0 || !asstText) return;
+        const key = asstId || `${asstIdx}:${asstText.length}:${asstText.slice(0, 64)}`;
+        if (lastCapturedTurn.get(sessionID) === key) return;
+        const firstLine = userText.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";
+        const model = journalModels.get(sessionID);
+        await journalStore.write({
+          title: `auto: ${clip(firstLine || "turno sem texto do usuario", 80)}`,
+          body: [
+            "Auto-captura de turno (plugin, session.idle/context).",
+            userText ? `\nUSER: ${clip(userText.replace(/\s+/g, " "), 600)}` : "",
+            `\nASSISTANT: ${clip(asstText.replace(/\s+/g, " "), 1200)}`,
+          ].join(""),
+          project: directory,
+          model: model?.model ?? "",
+          provider: model?.provider ?? "",
+          sessionId: sessionID,
+          tags: ["auto-capture"],
+        });
+        lastCapturedTurn.set(sessionID, key);
+      } catch (error) {
+        const sig = error instanceof Error ? error.message.slice(0, 80) : String(error);
+        if (!captureWarned.has(sig)) {
+          captureWarned.add(sig);
+          console.warn(`[opencode-agent-memory] auto-capture falhou: ${sig}`);
+        }
+      }
+    };
+
+    if (journalEnabled || snapshots) {
+      eventsAbort = new AbortController();
+      const abort = eventsAbort;
+      eventsTask = (async () => {
+        try {
+          for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
+            if (event.type === "session.deleted") {
+              const sessionID = String(event.data.sessionID);
+              journalModels.delete(sessionID);
+              lastCapturedTurn.delete(sessionID);
+              await snapshots?.invalidate(sessionID);
+            } else if (
+              event.type === "session.idle" ||
+              (event.type === "session.status" &&
+                (event.data as { status?: { type?: string } }).status?.type === "idle")
+            ) {
+              await autoCaptureTurn(String((event.data as { sessionID?: string }).sessionID ?? ""));
+            }
+          }
+        } catch (error) {
+          if (!abort.signal.aborted) {
+            console.warn("[opencode-agent-memory] Event subscription failed", error);
+          }
+        }
+      })();
+    }
+
+    await ctx.tool.transform((editor) => {
+      for (const tool of tools) editor.add(tool);
+    });
+
+    // Shared by the "context", "compaction" and "generate" hooks. All must
+    // inject the same blocks so the provider system prompt stays
+    // byte-identical across a session; otherwise the prompt cache misses on
+    // a full re-prefill.
+    const injectMemory = async (event: SessionContext) => {
+      if (journalEnabled) {
+        journalModels.set(String(event.sessionID), {
+          model: event.model.id,
+          provider: event.model.providerID,
+        });
+        // Captura o turno ANTERIOR (ja completo) antes de gerar o proximo.
+        await autoCaptureTurn(String(event.sessionID));
+      }
+
+      if (store && snapshots) {
+        const history = await ctx.session.context({ sessionID: event.sessionID });
+        let generation = "";
+        for (let index = history.length - 1; index >= 0; index--) {
+          const message = history[index];
+          if (message?.type === "compaction" && message.status === "completed") {
+            generation = message.id;
+            break;
+          }
+        }
+        const xml = await snapshots.get(String(event.sessionID), generation, async () => {
+          const all = await store.listBlocks("all");
+          const injectable = all.filter((b) => b.inject !== false);
+          return renderMemoryBlocks(injectable, { disableGlobal, onDemand: all.filter((b) => b.inject === false) });
+        });
+        if (xml) {
+          // OpenCode v2 joins these parts into one provider system message.
+          const insertAt = event.system.length > 0 ? 1 : 0;
+          event.system.splice(insertAt, 0, { type: "text", text: xml });
+        }
+      }
+
+      if (journalStore) {
+        // Surface recent journal work in every fresh context so a new session
+        // can see what happened recently without promoting episodes into
+        // memory blocks. Titles only — detail stays one journal_search away.
+        try {
+          const recent = await journalStore.search({ limit: 5 });
+          if (recent.entries.length > 0) {
+            const lines = recent.entries.map(
+              (e) => `- ${e.id} (${e.created.toISOString().slice(0, 10)}) ${e.title}`,
+            );
+            // Stingy dreaming trigger: a marker only at >=5 unconsolidated
+            // entries, so quiet sessions pay zero consolidation cost.
+            let consolidationNote = "";
+            try {
+              const status = await journalStore.consolidationStatus();
+              if (status.pending >= 5) {
+                consolidationNote =
+                  `\n<consolidation_due>${status.pending} journal entries since last consolidation (threshold 5). ` +
+                  `This turn, before other work: journal_read the newest pending entries, apply at most 5 small ` +
+                  `memory_replace deltas for durable facts only, then call journal_mark_consolidated. ` +
+                  `If nothing is durable, just mark consolidated.</consolidation_due>`;
+              }
+            } catch {}
+            event.system.push({
+              type: "text",
+              text: `<recent_journal>\nMost recent journal entries (journal_search/journal_read for detail):\n${lines.join("\n")}${consolidationNote}\n</recent_journal>`,
+            });
+          }
+        } catch {
+          // Digest is best-effort context; never block prompt injection.
+        }
+      }
+
+      if (journalSystemNote) {
+        event.system.push({ type: "text", text: journalSystemNote });
+      }
+    };
+
+    await ctx.session.hook("context", injectMemory);
+    // OpenCode fires "compaction" (not "context") for the compaction request,
+    // and "generate" for session.generate requests. The built-in plugins
+    // register one shared callback on all three, so the injection must too.
+    await ctx.session.hook("compaction", injectMemory);
+    await ctx.session.hook("generate", injectMemory);
+
+    if (eventsAbort && eventsTask) {
+      return async () => {
+        eventsAbort.abort();
+        await eventsTask;
+        journalModels.clear();
+        lastCapturedTurn.clear();
+      };
+    }
+  },
+});
+
+export default MemoryPlugin;

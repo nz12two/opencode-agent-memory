@@ -1,0 +1,716 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import * as yaml from "js-yaml";
+import { z } from "zod";
+
+import { cosineSimilarity, EMBEDDING_MODEL, generateEmbedding } from "./embeddings";
+import { atomicWriteFile, buildFrontmatterDocument, splitFrontmatter } from "./frontmatter";
+
+const JOURNAL_LOAD_CONCURRENCY = 16;
+
+const TagSchema = z.looseObject({
+  name: z.string().min(1),
+  description: z.string().min(1),
+});
+
+const ConfigSchema = z.looseObject({
+  // Invalid opt-in journal settings must not discard memory isolation.
+  journal: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      tags: z.array(TagSchema).optional(),
+    })
+    .optional()
+    .catch(undefined),
+  memory: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      disable_global: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export type AgentMemoryConfig = z.infer<typeof ConfigSchema>;
+
+export async function loadConfig(
+  configDir?: string,
+  warn?: (message: string) => void,
+): Promise<AgentMemoryConfig> {
+  const dir = configDir ?? path.join(os.homedir(), ".config", "opencode");
+  const configPath = path.join(dir, "agent-memory.json");
+  let config: unknown;
+  try {
+    const raw = await fs.readFile(configPath, "utf-8");
+    config = z.looseObject({}).parse(JSON.parse(raw));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      warn?.(`Ignoring unreadable or invalid config at ${configPath}; using defaults with global memory enabled.`);
+    }
+    return {};
+  }
+
+  // Keep memory validation outside the legacy file/object fallback above.
+  const parsed = ConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid memory settings in ${configPath}: ${parsed.error.message}`,
+      { cause: parsed.error },
+    );
+  }
+  return parsed.data;
+}
+
+export type JournalTag = {
+  name: string;
+  description: string;
+};
+
+const EntryFrontmatterSchema = z.looseObject({
+  title: z.string().min(1),
+  project: z.string().optional(),
+  model: z.string().optional(),
+  provider: z.string().optional(),
+  agent: z.string().optional(),
+  session_id: z.string().optional(),
+  // js-yaml parses unquoted ISO timestamps into Date objects; accept both.
+  created: z.union([z.string(), z.date()]).optional(),
+  importance: z.number().int().min(1).max(5).optional(),
+  tags: z.array(z.string().min(1)).optional(),
+});
+
+export type JournalEntry = {
+  id: string;
+  title: string;
+  project: string;
+  model: string;
+  provider: string;
+  agent: string;
+  sessionId: string;
+  created: Date;
+  importance: number;
+  tags: string[];
+  body: string;
+  filePath: string;
+};
+
+function entryFilename(date: Date): string {
+  const pad = (n: number, len = 2) => String(n).padStart(len, "0");
+  return [
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`,
+    "-",
+    `${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`,
+    "-",
+    `${pad(date.getUTCMilliseconds(), 3)}`,
+    ".md",
+  ].join("");
+}
+
+function embeddingPath(entryPath: string): string {
+  return entryPath.replace(/\.md$/, ".embedding");
+}
+
+// Accent/case folding for the text fallbacks: "decisao" must find "decisão".
+function foldText(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function parseDateBound(value: string | undefined, endOfDay: boolean, label: string): Date | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  const invalid = () =>
+    new Error(`Invalid journal ${label} date: "${value}" (expected ISO date, e.g. 2026-12-10).`);
+  // A date-only bound (YYYY-MM-DD) is a LOCAL calendar day: the user thinks
+  // in local dates, while entries store UTC ISO timestamps. Treating it as
+  // UTC cut the day 3h short in UTC-3 and hid exactly the evening's work.
+  // Full ISO strings (with offset/Z) are honored as written.
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const date = endOfDay
+      ? new Date(year, month - 1, day, 23, 59, 59, 999)
+      : new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+      throw invalid();
+    }
+    return date;
+  }
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) {
+    throw invalid();
+  }
+  return date;
+}
+
+function titleMatches(queryText: string, title: string): boolean {
+  const query = foldText(queryText).trim();
+  if (!query) return false;
+  const normalizedTitle = foldText(title).trim();
+  return normalizedTitle.includes(query) || query.includes(normalizedTitle);
+}
+
+// --- BM25 hybrid recall ---------------------------------------------------
+// e5 cosines compress into a narrow band for short PT text (an irrelevant
+// passage measured 0.81), so pure cosine ranking is noisy. BM25 over folded
+// tokens separates exact vocabulary overlap cleanly; the two are blended in
+// search. Exported for unit tests that must not load the embedding model.
+const SEARCH_STOPWORDS = new Set([
+  "a", "o", "e", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas",
+  "um", "uma", "uns", "umas", "para", "com", "sem", "por", "pelo", "pela",
+  "que", "se", "como", "mais", "mas", "foi", "ser", "ao", "aos", "ou", "já",
+  "the", "of", "and", "in", "to", "is", "was", "for", "on", "with", "as", "by",
+]);
+
+export function tokenizeForSearch(text: string): string[] {
+  return (foldText(text).match(/[a-z0-9_]+/g) ?? []).filter(
+    (token) => token.length >= 2 && !SEARCH_STOPWORDS.has(token),
+  );
+}
+
+export function bm25Score(
+  queryTokens: string[],
+  docTokens: string[],
+  documentFrequency: Map<string, number>,
+  corpusSize: number,
+  avgDocLength: number,
+): number {
+  if (queryTokens.length === 0 || docTokens.length === 0 || corpusSize === 0) return 0;
+  const termFrequency = new Map<string, number>();
+  for (const token of docTokens) {
+    termFrequency.set(token, (termFrequency.get(token) ?? 0) + 1);
+  }
+  const k1 = 1.5;
+  const b = 0.75;
+  const docLength = docTokens.length;
+  let score = 0;
+  for (const term of queryTokens) {
+    const tf = termFrequency.get(term) ?? 0;
+    if (tf === 0) continue;
+    const df = documentFrequency.get(term) ?? 0;
+    const idf = Math.log(1 + (corpusSize - df + 0.5) / (df + 0.5));
+    const denom = tf + k1 * (1 - b + (b * docLength) / Math.max(avgDocLength, 1));
+    score += idf * ((tf * (k1 + 1)) / denom);
+  }
+  return score;
+}
+
+function clampImportance(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 3;
+  return Math.min(5, Math.max(1, Math.round(value)));
+}
+
+function parseCreated(value: string | Date | undefined, filePath: string): Date {
+  if (!value) return new Date();
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid journal created timestamp in ${filePath}: ${String(value)}`);
+  }
+  return date;
+}
+
+async function readEntryFile(filePath: string): Promise<JournalEntry> {
+  const raw = await fs.readFile(filePath, "utf-8");
+  const { frontmatterText, body } = splitFrontmatter(raw);
+
+  if (!frontmatterText) {
+    throw new Error(`Journal entry missing frontmatter: ${filePath}`);
+  }
+
+  const loaded = yaml.load(frontmatterText);
+  const parsed = EntryFrontmatterSchema.safeParse(loaded);
+  if (!parsed.success) {
+    throw new Error(`Invalid journal frontmatter in ${filePath}: ${parsed.error.message}`);
+  }
+
+  const fm = parsed.data;
+  const id = path.basename(filePath, ".md");
+
+  return {
+    id,
+    title: fm.title,
+    project: fm.project ?? "",
+    model: fm.model ?? "",
+    provider: fm.provider ?? "",
+    agent: fm.agent ?? "",
+    sessionId: fm.session_id ?? "",
+    created: parseCreated(fm.created, filePath),
+    importance: clampImportance(fm.importance),
+    tags: fm.tags ?? [],
+    body: body.trim(),
+    filePath,
+  };
+}
+
+function serializeEmbedding(embedding: number[]): string {
+  return JSON.stringify({ model: EMBEDDING_MODEL, data: embedding });
+}
+
+async function loadEmbedding(entryPath: string): Promise<number[] | undefined> {
+  const ePath = embeddingPath(entryPath);
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(ePath, "utf-8"));
+    // Legacy sidecars are a bare number[] written by the previous embedding
+    // model. Same dimension, different vector space: treat them as stale so
+    // search backfills with the current model instead of scoring garbage.
+    if (Array.isArray(parsed) || !parsed || typeof parsed !== "object") {
+      return undefined;
+    }
+    const record = parsed as { model?: unknown; data?: unknown };
+    if (record.model !== EMBEDDING_MODEL) {
+      return undefined;
+    }
+    if (
+      !Array.isArray(record.data) ||
+      record.data.length === 0 ||
+      !record.data.every((value) => typeof value === "number" && Number.isFinite(value))
+    ) {
+      return undefined;
+    }
+    return record.data as number[];
+  } catch {
+    return undefined;
+  }
+}
+
+type CachedEntry = {
+  entryMtimeMs: number;
+  entrySize: number;
+  embeddingMtimeMs: number;
+  embeddingSize: number;
+  entry: JournalEntry;
+  embedding: number[] | undefined;
+};
+
+const SAFE_ID = /^[a-zA-Z0-9_-]+$/;
+
+function validateId(id: string): string {
+  const trimmed = id.trim();
+  if (!SAFE_ID.test(trimmed)) {
+    throw new Error(`Invalid journal entry ID: "${id}"`);
+  }
+  return trimmed;
+}
+
+export type JournalStore = {
+  write(entry: {
+    title: string;
+    body: string;
+    project?: string;
+    model?: string;
+    provider?: string;
+    agent?: string;
+    sessionId?: string;
+    importance?: number;
+    tags?: string[];
+  }): Promise<JournalEntry>;
+
+  read(id: string): Promise<JournalEntry>;
+
+  // Dreaming trigger (stingy): how many entries exist since the last
+  // consolidation marker. The plugin surfaces a note only at >= threshold;
+  // `markConsolidated` is called by the agent after folding pending entries
+  // into blocks (or deciding there is nothing durable to fold).
+  consolidationStatus(): Promise<{ pending: number; lastConsolidatedAt: string | null }>;
+  markConsolidated(): Promise<void>;
+
+  search(query: {
+    text?: string;
+    project?: string;
+    tags?: string[];
+    since?: string;
+    until?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ entries: JournalEntry[]; total: number; allTags: string[] }>;
+};
+
+export function createJournalStore(configDir?: string): JournalStore {
+  const journalDir = path.join(
+    configDir ?? path.join(os.homedir(), ".config", "opencode"),
+    "journal",
+  );
+  const entryCache = new Map<string, CachedEntry>();
+  const warnedInvalidEntries = new Set<string>();
+
+  return {
+    async write(entry) {
+      await fs.mkdir(journalDir, { recursive: true });
+
+      // Reserve the filename with an exclusive create: two writes in the same
+      // millisecond would otherwise pick the same id and the second rename
+      // would silently overwrite the first entry. Bump 1ms and retry on EEXIST.
+      let created = new Date();
+      let filePath = path.join(journalDir, entryFilename(created));
+      for (;;) {
+        try {
+          await fs.writeFile(filePath, "", { flag: "wx" });
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          created = new Date(created.getTime() + 1);
+          filePath = path.join(journalDir, entryFilename(created));
+        }
+      }
+
+      try {
+        const frontmatter: Record<string, unknown> = {
+          title: entry.title,
+          created: created.toISOString(),
+        };
+
+        if (entry.project) frontmatter.project = entry.project;
+        if (entry.model) frontmatter.model = entry.model;
+        if (entry.provider) frontmatter.provider = entry.provider;
+        if (entry.agent) frontmatter.agent = entry.agent;
+        if (entry.sessionId) frontmatter.session_id = entry.sessionId;
+        if (entry.tags && entry.tags.length > 0) frontmatter.tags = entry.tags;
+        if (entry.importance !== undefined) frontmatter.importance = clampImportance(entry.importance);
+
+        const content = buildFrontmatterDocument(frontmatter, entry.body);
+        await atomicWriteFile(filePath, content);
+
+        // Generate and save embedding for semantic search
+        const searchableText = `${entry.title}\n${entry.body}`;
+        try {
+          const embedding = await generateEmbedding(searchableText, "passage");
+          await atomicWriteFile(embeddingPath(filePath), serializeEmbedding(embedding));
+        } catch {
+          // Embedding generation can fail (e.g. model download issue).
+          // The entry is still saved; text search remains available.
+        }
+
+        return {
+          id: path.basename(filePath, ".md"),
+          title: entry.title,
+          project: entry.project ?? "",
+          model: entry.model ?? "",
+          provider: entry.provider ?? "",
+          agent: entry.agent ?? "",
+          sessionId: entry.sessionId ?? "",
+          created,
+          tags: entry.tags ?? [],
+          importance: clampImportance(entry.importance),
+          body: entry.body,
+          filePath,
+        };
+      } catch (error) {
+        // The wx reservation created this file empty; remove the orphan so a
+        // failed write doesn't leave a 0-byte entry (and a burned id) behind.
+        await fs.rm(filePath, { force: true }).catch(() => {});
+        throw error;
+      }
+    },
+
+    async read(id) {
+      const safeId = validateId(id);
+      const filePath = path.join(journalDir, `${safeId}.md`);
+
+      try {
+        await fs.access(filePath);
+      } catch {
+        throw new Error(`Journal entry not found: ${safeId}`);
+      }
+
+      return readEntryFile(filePath);
+    },
+
+    async consolidationStatus() {
+      const markerPath = path.join(journalDir, ".consolidation-marker");
+      let markerMtimeMs: number | undefined;
+      let lastConsolidatedAt: string | null = null;
+      try {
+        const markerStat = await fs.stat(markerPath);
+        markerMtimeMs = markerStat.mtimeMs;
+        lastConsolidatedAt = markerStat.mtime.toISOString();
+      } catch {
+        markerMtimeMs = undefined;
+      }
+      let files: string[] = [];
+      try {
+        files = (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"));
+      } catch {
+        files = [];
+      }
+      if (markerMtimeMs === undefined) {
+        return { pending: files.length, lastConsolidatedAt: null };
+      }
+      let pending = 0;
+      for (const file of files) {
+        const stat = await fs.stat(path.join(journalDir, file)).catch(() => undefined);
+        if (stat && stat.mtimeMs > markerMtimeMs) pending++;
+      }
+      return { pending, lastConsolidatedAt };
+    },
+
+    async markConsolidated() {
+      await fs.mkdir(journalDir, { recursive: true });
+      const markerPath = path.join(journalDir, ".consolidation-marker");
+      await atomicWriteFile(markerPath, `${new Date().toISOString()}\n`);
+    },
+
+    async search(query) {
+      const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+      const offset = Math.max(query.offset ?? 0, 0);
+      const sinceDate = parseDateBound(query.since, false, "since");
+      const untilDate = parseDateBound(query.until, true, "until");
+      const foldedQueryText = query.text ? foldText(query.text) : "";
+
+      let entries: { entry: JournalEntry; score: number }[] = [];
+
+      // Read all entry files
+      let files: string[];
+      try {
+        const dirEntries = await fs.readdir(journalDir, {
+          withFileTypes: true,
+        });
+        files = dirEntries
+          .filter((e) => e.isFile() && e.name.endsWith(".md"))
+          .map((e) => e.name)
+          .sort()
+          .reverse(); // Newest first
+      } catch {
+        return { entries: [], total: 0, allTags: [] };
+      }
+
+      // If a text query is provided, try semantic search first
+      let queryEmbedding: number[] | undefined;
+      if (query.text) {
+        try {
+          queryEmbedding = await generateEmbedding(query.text, "query");
+        } catch {
+          // Fall back to text search if embedding fails
+        }
+      }
+
+      // Collect all tags across every entry (before filtering)
+      const tagSet = new Set<string>();
+
+      const alive = new Set(files);
+      for (const key of entryCache.keys()) {
+        if (!alive.has(key)) entryCache.delete(key);
+      }
+
+      const loadEntry = async (file: string) => {
+        const filePath = path.join(journalDir, file);
+        const sidecarPath = embeddingPath(filePath);
+        try {
+          const [entryStat, embeddingStat] = await Promise.all([
+            fs.stat(filePath),
+            fs.stat(sidecarPath).catch(() => ({ mtimeMs: -1, size: -1 })),
+          ]);
+          const cached = entryCache.get(file);
+          if (
+            cached &&
+            cached.entryMtimeMs === entryStat.mtimeMs &&
+            cached.entrySize === entryStat.size &&
+            cached.embeddingMtimeMs === embeddingStat.mtimeMs &&
+            cached.embeddingSize === embeddingStat.size
+          ) {
+            return cached;
+          }
+          const [entry, embedding] = await Promise.all([
+            readEntryFile(filePath),
+            loadEmbedding(filePath),
+          ]);
+          const loaded = {
+            entryMtimeMs: entryStat.mtimeMs,
+            entrySize: entryStat.size,
+            embeddingMtimeMs: embeddingStat.mtimeMs,
+            embeddingSize: embeddingStat.size,
+            entry,
+            embedding,
+          };
+          entryCache.set(file, loaded);
+          return loaded;
+        } catch (error) {
+          // Same class as invalid memory blocks: never drop an entry silently.
+          // Warn once per file per process instead of on every search.
+          if (!warnedInvalidEntries.has(filePath)) {
+            warnedInvalidEntries.add(filePath);
+            console.warn(
+              `[opencode-agent-memory] Skipping invalid journal entry ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+          return undefined;
+        }
+      };
+      const loadedEntries: Awaited<ReturnType<typeof loadEntry>>[] = [];
+      for (let start = 0; start < files.length; start += JOURNAL_LOAD_CONCURRENCY) {
+        loadedEntries.push(...await Promise.all(
+          files.slice(start, start + JOURNAL_LOAD_CONCURRENCY).map(loadEntry),
+        ));
+      }
+
+      // BM25 corpus stats over the metadata-filtered candidates, computed
+      // once per search (title tokens counted twice: titles are the
+      // strongest relevance signal in short journal entries).
+      const queryTokens = query.text ? tokenizeForSearch(foldedQueryText) : [];
+      const docTokensByEntry = new Map<JournalEntry, string[]>();
+      const documentFrequency = new Map<string, number>();
+      let totalDocLength = 0;
+      if (query.text && queryTokens.length > 0) {
+        for (const loaded of loadedEntries) {
+          if (!loaded) continue;
+          const candidate = loaded.entry;
+          if (query.project && candidate.project !== query.project) continue;
+          if (query.tags && query.tags.length > 0) {
+            const entryTagNames = candidate.tags.map((t) => t.toLowerCase());
+            if (!query.tags.every((t) => entryTagNames.includes(t.toLowerCase()))) continue;
+          }
+          if (sinceDate && candidate.created < sinceDate) continue;
+          if (untilDate && candidate.created > untilDate) continue;
+          const tokens = tokenizeForSearch(`${candidate.title}\n${candidate.title}\n${candidate.body}`);
+          docTokensByEntry.set(candidate, tokens);
+          totalDocLength += tokens.length;
+          for (const term of new Set(tokens)) {
+            documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+          }
+        }
+      }
+      const corpusSize = docTokensByEntry.size;
+      const avgDocLength = corpusSize > 0 ? totalDocLength / corpusSize : 0;
+
+      for (const loaded of loadedEntries) {
+        if (!loaded) continue;
+        const { entry } = loaded;
+
+        // Collect tags before applying filters
+        for (const tag of entry.tags) {
+          tagSet.add(tag);
+        }
+
+        // Apply metadata filters (AND logic)
+        if (query.project && entry.project !== query.project) {
+          continue;
+        }
+        if (query.tags && query.tags.length > 0) {
+          const entryTagNames = entry.tags.map((t) => t.toLowerCase());
+          const allTagsMatch = query.tags.every((t) =>
+            entryTagNames.includes(t.toLowerCase()),
+          );
+          if (!allTagsMatch) continue;
+        }
+        if (sinceDate && entry.created < sinceDate) continue;
+        if (untilDate && entry.created > untilDate) continue;
+
+        // Score the entry
+        let score = 0;
+
+        if (query.text) {
+          const bm25 = queryTokens.length > 0 && corpusSize > 0
+            ? bm25Score(queryTokens, docTokensByEntry.get(entry) ?? [], documentFrequency, corpusSize, avgDocLength)
+            : 0;
+          const bm25Norm = bm25 > 0 ? bm25 / (bm25 + 6) : 0;
+
+          if (queryEmbedding) {
+            // Semantic search. Sidecars can be missing (the write-time
+            // embedding failed) or stale (written by a different model), so
+            // backfill lazily instead of losing the entry forever.
+            let entryEmbedding = loaded.embedding;
+            if (!entryEmbedding || entryEmbedding.length !== queryEmbedding.length) {
+              try {
+                entryEmbedding = await generateEmbedding(`${entry.title}\n${entry.body}`, "passage");
+                const sidecarPath = embeddingPath(entry.filePath);
+                await atomicWriteFile(sidecarPath, serializeEmbedding(entryEmbedding));
+                loaded.embedding = entryEmbedding;
+                const sidecarStat = await fs.stat(sidecarPath).catch(() => undefined);
+                if (sidecarStat) {
+                  loaded.embeddingMtimeMs = sidecarStat.mtimeMs;
+                  loaded.embeddingSize = sidecarStat.size;
+                }
+              } catch {
+                entryEmbedding = undefined;
+              }
+            }
+
+            if (entryEmbedding && entryEmbedding.length === queryEmbedding.length) {
+              const cosine = cosineSimilarity(queryEmbedding, entryEmbedding);
+              // Hybrid recall: cosine carries semantics, BM25 carries exact
+              // vocabulary overlap — the band where e5 cosines compress.
+              // Measured on 15 labeled paraphrase queries over the real
+              // journal (2026-12-11): 80/20 MRR 0.917 vs pure cosine 0.880
+              // and 65/35 0.883 — at 0.35 weight BM25 stops being a
+              // tie-breaker and starts importing its own misrankings.
+              score = 0.8 * cosine + 0.2 * bm25Norm;
+              // Keyword floor: an exact folded-text hit should not lose to a
+              // mediocre cosine score (hybrid semantic + keyword recall).
+              // e5 cosines compress into the 0.8-0.9 band (a measured
+              // irrelevant PT passage scored 0.81), so a 0.5 floor never
+              // fires; 0.9 sits above the band — an exact folded phrase is
+              // near-certain relevance.
+              if (foldedQueryText && foldText(`${entry.title}\n${entry.body}`).includes(foldedQueryText)) {
+                score = Math.max(score, 0.9);
+              }
+            } else {
+              // No usable embedding; fall back to text match
+              const haystack = foldText(`${entry.title}\n${entry.body}`);
+              score = foldedQueryText && haystack.includes(foldedQueryText) ? 0.5 : 0;
+            }
+          } else {
+            // Text search fallback
+            const haystack = foldText(`${entry.title}\n${entry.body}`);
+            score = foldedQueryText && haystack.includes(foldedQueryText) ? 1 : 0;
+          }
+
+          if (titleMatches(query.text, entry.title)) {
+            // Above the e5 cosine band (irrelevant passages measure ~0.8).
+            score = Math.max(score, 0.9);
+          }
+
+          // Pure keyword overlap must rank even when embeddings are absent
+          // or their cosine is uninformative for this query.
+          if (bm25Norm > 0) score = Math.max(score, bm25Norm);
+
+          // Composite ranking: relevance × importance × recency. The
+          // factors are deliberately narrow (importance 1..5 → 0.90..1.10,
+          // unset=3 → 1.00; recency 0.90..1.00 over a 90-day decay) so ties
+          // break toward important/recent entries without overriding a
+          // clearly more relevant one.
+          const importanceFactor = 0.9 + 0.05 * (entry.importance - 1);
+          const ageDays = Math.max(0, (Date.now() - entry.created.getTime()) / 86400000);
+          const recencyFactor = 0.9 + 0.1 * Math.exp(-ageDays / 90);
+          score *= importanceFactor * recencyFactor;
+
+          if (score <= 0) continue;
+        } else {
+          // No text query - chronological order (score by recency)
+          score = entry.created.getTime();
+        }
+
+        entries.push({ entry, score });
+      }
+
+      const total = entries.length;
+
+      // Sort by score descending
+      entries.sort((a, b) => b.score - a.score);
+
+      // Apply offset + limit
+      entries = entries.slice(offset, offset + limit);
+
+      return {
+        entries: entries.map((e) => e.entry),
+        total,
+        allTags: Array.from(tagSet).sort(),
+      };
+    },
+  };
+}
+
+export function buildJournalSystemNote(
+  tags?: readonly JournalTag[],
+): string {
+  const tagSection =
+    tags && tags.length > 0
+      ? `\n\nSuggested tags:\n${tags.map((t) => `- ${t.name}: ${t.description}`).join("\n")}`
+      : "";
+
+  return `<journal_instructions>
+Private append-only journal: write entries, never edit old ones. Before complex tasks, journal_search past context; journal_read opens an entry by id.
+Tags are free-form.${tagSection}
+The journal is shared across projects; each entry records its project.
+</journal_instructions>`;
+}

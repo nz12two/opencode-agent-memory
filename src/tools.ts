@@ -1,0 +1,683 @@
+import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
+
+import type { JournalStore } from "./journal";
+import type {
+  MemoryBlock,
+  MemoryEdit,
+  MemoryScope,
+  MemoryStore,
+  MemoryWriteResult,
+} from "./memory";
+
+export type MemoryToolOptions = {
+  disableGlobal?: boolean;
+};
+
+const labelSchema = {
+  type: "string",
+  pattern: "^[a-zA-Z0-9][a-zA-Z0-9-_]{1,60}$",
+  minLength: 2,
+  maxLength: 61,
+} as const;
+
+// Search folding: strip accents and case so "memoria" finds "memória" and
+// "decisao" finds "decisão" (PT-BR text is the common case here).
+function foldText(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function formatWriteResult(verb: string, result: MemoryWriteResult): { content: string } {
+  const base = `${verb} memory block ${result.scope}:${result.label} (chars=${result.chars}/${result.limit}).`;
+  const warning = result.overage > 0
+    ? ` OVER LIMIT by ${result.overage} chars — compact it or raise its limit before the next snapshot.`
+    : "";
+  const snapshotNote = " Injected blocks refresh on next session/compaction; memory_get reads the fresh value.";
+  return { content: base + warning + snapshotNote };
+}
+
+export function MemoryList(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["all", "project"] as const)
+    : (["all", "global", "project"] as const);
+
+  return {
+    name: "memory_list",
+    description: "List available memory blocks (labels, descriptions, sizes).",
+    input: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: [...scopeValues] },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { scope?: MemoryScope | "all" };
+      // Default to "all" for list (show everything)
+      const scope = (args.scope ?? "all") as MemoryScope | "all";
+      const blocks = await store.listBlocks(scope);
+      if (blocks.length === 0) {
+        return { content: "No memory blocks found." };
+      }
+
+      const ageDays = (b: MemoryBlock) =>
+        Math.max(0, Math.floor((Date.now() - b.lastModified.getTime()) / 86400000));
+      const stalest = blocks.reduce((oldest, b) => (ageDays(b) > ageDays(oldest) ? b : oldest), blocks[0] as MemoryBlock);
+      const listing = blocks
+        .map(
+          (b) =>
+            `${b.scope}:${b.label}\n  read_only=${b.readOnly} inject=${b.inject} chars=${b.value.length}/${b.limit} updated=${b.lastModified.toISOString()} age=${ageDays(b)}d\n  ${b.description}`,
+        )
+        .join("\n\n");
+      return {
+        content: `${listing}\n\nStalest block: ${stalest.scope}:${stalest.label} (age=${ageDays(stalest)}d, updated=${stalest.lastModified.toISOString()}).`,
+      };
+    },
+  };
+}
+
+export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["project"] as const)
+    : (["global", "project"] as const);
+
+  return {
+    name: "memory_set",
+    description:
+      "Create or update a memory block (full overwrite). The optional limit is a soft " +
+      "in-context budget: exceeding it succeeds but marks the block over_limit. Prefer " +
+      "memory_replace for small edits because rewriting a block costs more output tokens.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        value: { type: "string" },
+        description: { type: "string" },
+        limit: { type: "integer", minimum: 1 },
+        inject: { type: "boolean" },
+      },
+      required: ["label", "value"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        label: string;
+        scope?: MemoryScope;
+        value: string;
+        description?: string;
+        limit?: number;
+        inject?: boolean;
+      };
+      // Default to "project" for mutations (safer default)
+      const scope = (args.scope ?? "project") as MemoryScope;
+      const result = await store.setBlock(scope, args.label, args.value, {
+        description: args.description,
+        limit: args.limit,
+        inject: args.inject,
+      });
+      return formatWriteResult("Updated", result);
+    },
+  };
+}
+
+export function MemoryGet(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["project"] as const)
+    : (["global", "project"] as const);
+
+  return {
+    name: "memory_get",
+    description:
+      "Read a memory block's current on-disk value and modification time. Unlike the " +
+      "cache-stable session snapshot, this is always fresh. Use it before memory_replace " +
+      "when exact oldText is uncertain. Without scope, project is tried before global.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope };
+      const scopes: MemoryScope[] = args.scope
+        ? [args.scope]
+        : disableGlobal
+          ? ["project"]
+          : ["project", "global"];
+
+      let block: MemoryBlock | undefined;
+      for (const scope of scopes) {
+        try {
+          block = await store.getBlock(scope, args.label);
+          break;
+        } catch (error) {
+          if (args.scope) throw error;
+        }
+      }
+
+      if (!block) {
+        throw new Error(`Memory block not found: ${args.label} (scopes tried: ${scopes.join(", ")}).`);
+      }
+
+      return {
+        content: [
+          `${block.scope}:${block.label}`,
+          `chars=${block.value.length}/${block.limit} read_only=${block.readOnly}`,
+          `last_modified=${block.lastModified.toISOString()}`,
+          block.description,
+          "",
+          block.value,
+        ].join("\n"),
+      };
+    },
+  };
+}
+
+export function MemoryReplace(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["project"] as const)
+    : (["global", "project"] as const);
+
+  return {
+    name: "memory_replace",
+    description:
+      "Replace text within a memory block. Pass oldText/newText for one edit or edits " +
+      "for several replacements applied atomically in order. Use memory_get first when " +
+      "exact text is uncertain. The optional limit updates the block's soft budget.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        oldText: { type: "string" },
+        newText: { type: "string" },
+        edits: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              oldText: { type: "string", minLength: 1 },
+              newText: { type: "string" },
+            },
+            required: ["oldText", "newText"],
+            additionalProperties: false,
+          },
+        },
+        limit: { type: "integer", minimum: 1 },
+        inject: { type: "boolean" },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        label: string;
+        scope?: MemoryScope;
+        oldText?: string;
+        newText?: string;
+        edits?: MemoryEdit[];
+        limit?: number;
+        inject?: boolean;
+      };
+      // Default to "project" for mutations (safer default)
+      const scope = (args.scope ?? "project") as MemoryScope;
+      const edits = args.edits?.length
+        ? args.edits
+        : args.oldText !== undefined && args.newText !== undefined
+          ? [{ oldText: args.oldText, newText: args.newText }]
+          : undefined;
+      if (!edits) {
+        throw new Error("memory_replace requires oldText/newText or a non-empty edits array.");
+      }
+      const result = await store.replaceManyInBlock(scope, args.label, edits, {
+        limit: args.limit,
+        inject: args.inject,
+      });
+      return formatWriteResult("Updated", result);
+    },
+  };
+}
+
+export function MemoryOversized(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["all", "project"] as const)
+    : (["all", "global", "project"] as const);
+
+  return {
+    name: "memory_oversized",
+    description:
+      "List memory blocks close to or over their soft character limit, worst first. " +
+      "Returns metadata only, never block contents. Use memory_get and batch memory_replace " +
+      "to compact matching blocks.",
+    input: {
+      type: "object",
+      properties: {
+        threshold: { type: "number", minimum: 0, maximum: 100 },
+        scope: { type: "string", enum: [...scopeValues] },
+        name: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        threshold?: number;
+        scope?: MemoryScope | "all";
+        name?: string;
+      };
+      const threshold = args.threshold ?? 90;
+      const scope = args.scope ?? "all";
+      const needle = args.name?.trim().toLowerCase();
+      let blocks = await store.listBlocks(scope);
+      if (needle) blocks = blocks.filter((block) => block.label.toLowerCase().includes(needle));
+
+      const rows = blocks
+        .map((block) => ({
+          block,
+          percent: block.limit > 0 ? (block.value.length / block.limit) * 100 : 0,
+          free: Math.max(0, block.limit - block.value.length),
+          over: Math.max(0, block.value.length - block.limit),
+        }))
+        .filter((row) => row.percent >= threshold)
+        .sort((a, b) => b.percent - a.percent);
+
+      if (rows.length === 0) {
+        return {
+          content: `No memory blocks at or above ${threshold}% of their limit (checked ${blocks.length}, scope=${scope}).`,
+        };
+      }
+
+      const lines = rows.map((row, index) => {
+        const block = row.block;
+        return [
+          `${index + 1}. ${block.scope}:${block.label} — ${row.percent.toFixed(1)}% ` +
+            `(chars=${block.value.length}/${block.limit}, free=${row.free}, over=${row.over}) ` +
+            `read_only=${block.readOnly}`,
+          block.description ? `   ${block.description}` : "",
+        ].filter(Boolean).join("\n");
+      });
+      const overCount = rows.filter((row) => row.over > 0).length;
+      return {
+        content: [
+          `Oversized memory blocks (>= ${threshold}%): ${rows.length} of ${blocks.length}, worst first.`,
+          "",
+          lines.join("\n"),
+          "",
+          `Summary: ${overCount} over limit, ${rows.length} at/above threshold.`,
+        ].join("\n"),
+      };
+    },
+  };
+}
+
+export function MemorySearch(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["all", "project"] as const)
+    : (["all", "global", "project"] as const);
+
+  return {
+    name: "memory_search",
+    description:
+      "Search the contents of memory blocks by keyword (case- and accent-insensitive: " +
+      "\"memoria\" matches \"memória\"). Returns matching lines as scope:label:line, so you " +
+      "can jump straight to memory_get. Searches loaded and on-demand blocks alike.",
+    input: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1 },
+        scope: { type: "string", enum: [...scopeValues] },
+        limit: { type: "integer", minimum: 1 },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        query: string;
+        scope?: MemoryScope | "all";
+        limit?: number;
+      };
+      const needle = foldText(args.query);
+      const limit = args.limit ?? 20;
+      const blocks = await store.listBlocks(args.scope ?? "all");
+      const matches: string[] = [];
+      let total = 0;
+
+      for (const block of blocks) {
+        const lines = block.value.split("\n");
+        for (const [index, line] of lines.entries()) {
+          if (!foldText(line).includes(needle)) continue;
+          total++;
+          if (matches.length < limit) {
+            matches.push(`${block.scope}:${block.label}:${index + 1}\n  ${line.trim()}`);
+          }
+        }
+      }
+
+      if (total === 0) {
+        return { content: `No matches for "${args.query}" (searched ${blocks.length} blocks).` };
+      }
+
+      const rest = total - matches.length;
+      return {
+        content: [
+          `${total} match(es) for "${args.query}":`,
+          "",
+          matches.join("\n"),
+          ...(rest > 0 ? ["", `... ${rest} more match(es); raise limit or narrow scope.`] : []),
+        ].join("\n"),
+      };
+    },
+  };
+}
+
+export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["project"] as const)
+    : (["global", "project"] as const);
+
+  return {
+    name: "memory_archive",
+    description:
+      "Archive a memory block: it leaves the active set (no longer listed or injected) " +
+      "but its file is kept under .archive/ for recovery. Without scope, project is " +
+      "tried before global.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope };
+      const scopes: MemoryScope[] = args.scope
+        ? [args.scope]
+        : disableGlobal
+          ? ["project"]
+          : ["project", "global"];
+
+      let lastError: unknown;
+      for (const scope of scopes) {
+        try {
+          const result = await store.archiveBlock(scope, args.label);
+          return {
+            content: `Archived memory block ${result.scope}:${result.label} -> ${result.archivedPath}`,
+          };
+        } catch (error) {
+          lastError = error;
+          if (args.scope) throw error;
+        }
+      }
+      throw lastError;
+    },
+  };
+}
+
+export type JournalContext = {
+  directory: string;
+  getModel(sessionID: string): { model: string; provider: string } | undefined;
+};
+
+export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  return {
+    name: "memory_doctor",
+    description:
+      "Report-only health check of memory blocks: stale (untouched >30d), over-limit, " +
+      "empty injected blocks, and long lines duplicated across blocks. Never writes anything.",
+    input: {
+      type: "object",
+      properties: {
+        scope: {
+          type: "string",
+          enum: disableGlobal ? ["all", "project"] : ["all", "global", "project"],
+        },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { scope?: MemoryScope | "all" };
+      const scope = (args.scope ?? "all") as MemoryScope | "all";
+      const blocks = await store.listBlocks(scope);
+      const findings: string[] = [];
+      const now = Date.now();
+      const lineOwners = new Map<string, Set<string>>();
+
+      for (const block of blocks) {
+        const id = `${block.scope}:${block.label}`;
+        const ageDays = Math.max(0, Math.floor((now - block.lastModified.getTime()) / 86400000));
+        if (block.value.length > block.limit) {
+          findings.push(
+            `OVER-LIMIT ${id} chars=${block.value.length}/${block.limit} (over by ${block.value.length - block.limit})`,
+          );
+        }
+        if (ageDays > 30) {
+          findings.push(`STALE ${id} age=${ageDays}d updated=${block.lastModified.toISOString().slice(0, 10)}`);
+        }
+        if (block.inject && block.value.trim().length === 0) {
+          findings.push(`EMPTY ${id} is injected but has no content`);
+        }
+        for (const rawLine of block.value.split("\n")) {
+          const normalized = foldText(rawLine).trim().replace(/\s+/g, " ");
+          if (normalized.length < 40 || normalized.startsWith("#")) continue;
+          const owners = lineOwners.get(normalized) ?? new Set<string>();
+          owners.add(id);
+          lineOwners.set(normalized, owners);
+        }
+      }
+
+      const duplicates = [...lineOwners.entries()].filter(([, owners]) => owners.size > 1);
+      for (const [line, owners] of duplicates.slice(0, 10)) {
+        findings.push(`DUPLICATE in ${[...owners].join(", ")}: "${line.slice(0, 80)}..."`);
+      }
+      if (duplicates.length > 10) {
+        findings.push(`... and ${duplicates.length - 10} more duplicated lines`);
+      }
+
+      const onDemand = blocks.filter((block) => !block.inject).length;
+      const header =
+        `memory_doctor: ${blocks.length} blocks checked ` +
+        `(${onDemand} on-demand inject=false — by design, not a finding). Report-only, nothing written.`;
+      return {
+        content: findings.length > 0
+          ? `${header}\n\n${findings.join("\n")}`
+          : `${header}\n\nNo findings: nothing stale, over-limit, empty, or duplicated.`,
+      };
+    },
+  };
+}
+
+export function JournalMarkConsolidated(store: JournalStore): ToolInfo {
+  return {
+    name: "journal_mark_consolidated",
+    description:
+      "Mark all journal entries up to now as consolidated into memory blocks. Call only after " +
+      "folding pending entries (or deciding nothing durable needs folding) when a " +
+      "<consolidation_due> marker asked for it.",
+    input: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      await store.markConsolidated();
+      const status = await store.consolidationStatus();
+      return { content: `Journal consolidation marked (pending=${status.pending}).` };
+    },
+  };
+}
+
+export function JournalWrite(
+  store: JournalStore,
+  ctx: JournalContext,
+): ToolInfo {
+  return {
+    name: "journal_write",
+    description:
+      "Write a new journal entry. Use this to capture insights, technical discoveries, " +
+      "design decisions, observations, or reflections. Entries are append-only and cannot be edited. " +
+      "Tags are optional comma-separated names, e.g. \"perf, debugging\". " +
+      "Optional importance 1-5 (default 3) weights search ranking: reserve 5 for decisions/facts future sessions must not miss.",
+    input: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        body: { type: "string" },
+        tags: { type: "string" },
+        importance: { type: "integer", minimum: 1, maximum: 5 },
+      },
+      required: ["title", "body"],
+      additionalProperties: false,
+    },
+    async execute(input, toolCtx) {
+      const args = input as { title: string; body: string; tags?: string; importance?: number };
+      const model = ctx.getModel(String(toolCtx.sessionID));
+      const tags = args.tags
+        ? args.tags
+            .split(",")
+            .map((t: string) => t.trim())
+            .filter(Boolean)
+        : undefined;
+
+      const entry = await store.write({
+        title: args.title,
+        body: args.body,
+        project: ctx.directory,
+        model: model?.model ?? "",
+        provider: model?.provider ?? "",
+        agent: toolCtx.agent,
+        sessionId: toolCtx.sessionID,
+        importance: args.importance,
+        tags,
+      });
+
+      return {
+        content: `Journal entry created: ${entry.id}\n  title: ${entry.title}\n  created: ${entry.created.toISOString()}`,
+      };
+    },
+  };
+}
+
+export function JournalRead(store: JournalStore): ToolInfo {
+  return {
+    name: "journal_read",
+    description:
+      "Read a specific journal entry by its ID. Returns the full entry " +
+      "including metadata and body.",
+    input: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { id: string };
+      const entry = await store.read(args.id);
+
+      const meta = [
+        `title: ${entry.title}`,
+        `created: ${entry.created.toISOString()}`,
+        `importance: ${entry.importance}`,
+        entry.project ? `project: ${entry.project}` : null,
+        entry.model ? `model: ${entry.model}` : null,
+        entry.provider ? `provider: ${entry.provider}` : null,
+        entry.agent ? `agent: ${entry.agent}` : null,
+        entry.sessionId ? `session: ${entry.sessionId}` : null,
+        entry.tags.length > 0
+          ? `tags: ${entry.tags.join(", ")}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      return { content: `${meta}\n\n${entry.body}` };
+    },
+  };
+}
+
+export function JournalSearch(store: JournalStore): ToolInfo {
+  return {
+    name: "journal_search",
+    description:
+      "Search journal entries using semantic similarity. Returns matching entries " +
+      "sorted by relevance. All filters are optional and combined with AND logic. " +
+      "Use with no arguments to list recent entries. Use offset to paginate. " +
+      "since/until take ISO dates (YYYY-MM-DD = local calendar day, or full ISO) and filter by entry date.",
+    input: {
+      type: "object",
+      properties: {
+        text: { type: "string" },
+        project: { type: "string" },
+        tags: { type: "string" },
+        since: { type: "string" },
+        until: { type: "string" },
+        limit: { type: "integer", minimum: 1 },
+        offset: { type: "integer", minimum: 0 },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        text?: string;
+        project?: string;
+        tags?: string;
+        since?: string;
+        until?: string;
+        limit?: number;
+        offset?: number;
+      };
+      const tags = args.tags
+        ? args.tags
+            .split(",")
+            .map((t: string) => t.trim())
+            .filter(Boolean)
+        : undefined;
+
+      const result = await store.search({
+        text: args.text,
+        project: args.project,
+        tags,
+        since: args.since,
+        until: args.until,
+        limit: args.limit,
+        offset: args.offset,
+      });
+
+      if (result.entries.length === 0) {
+        const tagsLine =
+          result.allTags.length > 0
+            ? `\nTags in use: ${result.allTags.join(", ")}`
+            : "";
+        return { content: `No journal entries found.${tagsLine}` };
+      }
+
+      const offset = args.offset ?? 0;
+      const header = `Found ${result.total} entries (showing ${offset + 1}–${offset + result.entries.length}):`;
+      const tagsLine =
+        result.allTags.length > 0
+          ? `\nTags in use: ${result.allTags.join(", ")}`
+          : "";
+
+      const lines = result.entries.map((e) => {
+        const tagStr =
+          e.tags.length > 0
+            ? ` [${e.tags.join(", ")}]`
+            : "";
+        return `${e.id}\n  ${e.title}${tagStr}\n  ${e.created.toISOString()}`;
+      });
+
+      return { content: `${header}${tagsLine}\n\n${lines.join("\n\n")}` };
+    },
+  };
+}

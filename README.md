@@ -1,0 +1,84 @@
+# opencode-agent-memory (fork)
+
+Letta-style editable memory blocks + append-only journal for [OpenCode](https://opencode.ai).
+Your agent keeps small, human-editable markdown blocks in context on every session, and can
+search past episodes (journal) on demand.
+
+> Fork of [joshuadavidthomas/opencode-agent-memory](https://github.com/joshuadavidthomas/opencode-agent-memory)
+> v0.3.1 (MIT, Josh Thomas), maintained by nz12two. Original LICENSE and attribution preserved.
+
+## What this fork adds over upstream 0.3.1
+
+- **Hybrid memory search** — BM25 ranking blended with the upstream score (tokenized, accent-aware),
+  instead of plain overlap.
+- **Multilingual embeddings** — `Xenova/multilingual-e5-small` (100 languages, PT included) with
+  asymmetric `query:`/`passage:` prefixes and versioned sidecars. Optional: see below.
+- **Journal dreaming, stingy mode** — consolidation markers (`journal_mark_consolidated`); the agent
+  only consolidates when the journal says there's pending material worth promoting.
+- **`memory_archive`** — retire a block without deleting history.
+- **`memory_doctor`** — health check for your blocks (oversized, missing descriptions, bad frontmatter).
+- **Keyed locks** — concurrent writes to the same block/journal file are serialized.
+
+## Tools
+
+Memory blocks: `memory_list`, `memory_get`, `memory_set`, `memory_replace`, `memory_search`,
+`memory_archive`, `memory_doctor`, `memory_oversized`.
+
+Journal (opt-in): `journal_write`, `journal_read`, `journal_search`, `journal_mark_consolidated`.
+
+## Install
+
+```bash
+git clone https://github.com/nz12two/opencode-agent-memory.git
+cd opencode-agent-memory
+bun install
+bun run build
+```
+
+Then register it as a local plugin in your OpenCode config (`~/.config/opencode/opencode.jsonc`):
+
+```jsonc
+{
+  "plugin": ["<absolute-path-to>/opencode-agent-memory"]
+}
+```
+
+Restart OpenCode. Blocks live in `~/.config/opencode/memory/` (global) and `.opencode/memory/`
+(per project, auto-gitignored).
+
+## Configuration
+
+Copy `agent-memory.example.json` to `~/.config/opencode/agent-memory.json` and tweak.
+Key switches: `memory.enabled`, `memory.disable_global` (project-only memory),
+`journal.enabled` (journal is opt-in), `journal.tags` (free-form classification hints).
+
+## Embeddings are optional
+
+`@huggingface/transformers` is an **optional peer dependency** — a plain `bun install` does not
+download it or the embedding model. Without it, search falls back to BM25. To enable semantic
+journal search:
+
+```bash
+bun add @huggingface/transformers
+```
+
+First use downloads `Xenova/multilingual-e5-small` (~120 MB, q8). Failures are caught and
+search degrades gracefully.
+
+## Block format
+
+Each block is a markdown file with YAML frontmatter:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `label` | string | filename | Unique identifier for the block |
+| `description` | string | generic | Tells the agent how to use this block |
+| `limit` | integer | 5000 | Soft in-context character budget |
+| `read_only` | boolean | false | Prevent agent from modifying |
+
+Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
+compact it with `memory_replace` or raise the limit deliberately.
+
+## License
+
+MIT — see `LICENSE`. Upstream copyright: Josh Thomas. Fork modifications: nz12two.
