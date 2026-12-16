@@ -26,6 +26,63 @@ Memory blocks: `memory_list`, `memory_get`, `memory_set`, `memory_replace`, `mem
 
 Journal (opt-in): `journal_write`, `journal_read`, `journal_search`, `journal_mark_consolidated`.
 
+## How memory reaches your agent: auto-inject vs on-demand
+
+This is the core mechanism — two delivery modes per block:
+
+### Auto-inject (`inject: true`, the default)
+
+The block's full text is rendered into the agent's context on every session (and re-injected
+after compaction). Use it for tiny, always-relevant facts: who the owner is, standing preferences,
+current project state. It costs tokens on every turn, so keep these blocks small.
+
+### On-demand (`inject: false`)
+
+Only the block's `label`, `description` and `limit` appear in a catalog at the top of the prompt.
+The full text is **not** in context until the agent loads it with `memory_get(label, scope)` when
+the topic actually comes up. Use it for large, reference or project-specific blocks.
+
+```markdown
+---
+label: owner-prefs
+description: Standing preferences of the owner. Always relevant, keep tiny.
+limit: 1000
+inject: true
+---
+- Prefers dense, functional panels over marketing pages.
+```
+
+```markdown
+---
+label: proj-old-system
+description: Reference for the legacy billing system. Load only when working on billing.
+limit: 20000
+inject: false
+---
+(much more text here — it does not cost context until loaded)
+```
+
+### Teach your agent the rules (recommended)
+
+The plugin gives the model tools; the *policy* is yours to state. Paste something like this
+into your `AGENTS.md` / agent instructions:
+
+```text
+Memory:
+- Durable fact about the owner or this project -> memory_search first (anti-duplicate),
+  then memory_set / memory_replace, at the moment you learn it — not at session end.
+- Dated episode (decision, bug, lesson, correction) -> journal_write; recall with
+  journal_search / journal_read.
+- inject:true blocks arrive in context automatically; inject:false blocks are catalog-only —
+  load with memory_get(label, scope) when the topic or active project matches.
+- Correct in place with memory_replace. Don't append duplicates, don't delete history
+  because it "looks stale" — record what you observed.
+- Only durable, owner-stated facts that change future answers. No logs, no inferences,
+  nothing the code/git already answers.
+- Sensitive personal data only with the owner's explicit consent, minimum necessary.
+- Never narrate what you stored. Just use it.
+```
+
 ## Install
 
 ```bash
@@ -75,6 +132,7 @@ Each block is a markdown file with YAML frontmatter:
 | `description` | string | generic | Tells the agent how to use this block |
 | `limit` | integer | 5000 | Soft in-context character budget |
 | `read_only` | boolean | false | Prevent agent from modifying |
+| `inject` | boolean | true | `false` = on-demand: catalog entry only, full text loaded via `memory_get` |
 
 Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
 compact it with `memory_replace` or raise the limit deliberately.
