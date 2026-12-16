@@ -38,5 +38,5 @@ jobs:
       - name: Verify OpenCode v2 plugin integration
         run: |
           bun .agents/check-plugin.ts
-          .agents/check-package
-          .agents/check-opencode-v2
+          bash .agents/check-package
+          bash .agents/check-opencode-v2
