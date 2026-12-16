@@ -14,7 +14,9 @@ let pipelinePromise: Promise<any> | undefined;
 async function getPipeline() {
   if (!pipelinePromise) {
     pipelinePromise = (async () => {
-      const { pipeline } = await import("@huggingface/transformers");
+      // Optional peer dep: variable specifier keeps tsc green when it is not installed.
+      const specifier: string = "@huggingface/transformers";
+      const { pipeline } = await import(specifier);
       return pipeline("feature-extraction", MODEL_NAME, {
         dtype: MODEL_DTYPE,
       });
