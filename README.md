@@ -7,6 +7,82 @@ search past episodes (journal) on demand.
 > Fork of [joshuadavidthomas/opencode-agent-memory](https://github.com/joshuadavidthomas/opencode-agent-memory)
 > v0.3.1 (MIT, Josh Thomas), maintained by nz12two. Original LICENSE and attribution preserved.
 
+## For AI agents — read this first
+
+You are probably an agent installing or operating this for a human. The
+human path is below; this section is the contract you actually need.
+
+### Install checklist (in order)
+
+1. `git clone https://github.com/nz12two/opencode-agent-memory.git`, then
+   `bun install` and `bun run build` inside it.
+2. Register the **absolute path** in `~/.config/opencode/opencode.jsonc`:
+   `"plugin": ["<absolute-path-to>/opencode-agent-memory"]`.
+3. Restart OpenCode — plugins load at boot only.
+4. Smoke test: `memory_list` answers; write a throwaway block with
+   `memory_set`, read it back with `memory_get`, retire it with
+   `memory_archive`; `journal_write` + `journal_read` round-trip (journal is
+   **opt-in**: needs `journal.enabled` in config, see below);
+   `memory_doctor` reports no errors.
+5. Embeddings are an optional peer dependency. A plain `bun install` does
+   not fetch `@huggingface/transformers` or any model, and search falling
+   back to BM25 is **expected behavior, not a defect** — do not "fix" it
+   unless the human asked for semantic search.
+
+Verify locally before declaring done: `bun run test` and
+`bun run typecheck` from the repo root, both green.
+
+### Operating contract
+
+- **Durable fact about the owner/project** → `memory_search` first
+  (anti-duplicate), then `memory_set` / `memory_replace`, at the moment you
+  learn it — not at session end.
+- **Dated episode** (decision, bug, lesson, correction) →
+  `journal_write`; recall with `journal_search` / `journal_read`.
+- **`inject: true` blocks** arrive in context automatically; keep them tiny
+  (they cost tokens every turn). **`inject: false` blocks** are catalog-only
+  (label + description) — load with `memory_get(label, scope)` when the
+  topic or active project matches.
+- **Scopes**: global blocks live in `~/.config/opencode/memory/`; project
+  blocks in `.opencode/memory/` (auto-gitignored). A `proj-*` block on-demand
+  is loaded only when that project is active — do not assume it is in
+  context.
+- **Consolidation (journal dreaming, stingy)**: only when a consolidation
+  marker says ≥5 journal entries are pending. Then read the pending entries,
+  promote at most the durable facts into blocks with small
+  `memory_replace` deltas, and call `journal_mark_consolidated`. No marker,
+  no dreaming.
+- Correct in place with `memory_replace`; never append duplicates; never
+  delete a block because it "looks stale" — archive it or record what you
+  observed.
+- Only durable, owner-stated facts that change future answers. No logs, no
+  loose inferences, nothing the code/git already answers.
+- Sensitive personal data only with the owner's explicit consent, minimum
+  necessary.
+- **Never narrate what you stored.** Just use it.
+
+Paste-ready policy for your `AGENTS.md`: see "Teach your agent the rules"
+below — that block is written to be copied verbatim.
+
+### Where things live
+
+| What | Where |
+|---|---|
+| Global blocks | `~/.config/opencode/memory/` |
+| Project blocks | `<project>/.opencode/memory/` |
+| Config | `~/.config/opencode/agent-memory.json` (copy `agent-memory.example.json`) |
+| Key switches | `memory.enabled`, `memory.disable_global`, `journal.enabled`, `journal.tags` |
+
+### Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Block never reaches context | `inject: false` (catalog-only by design) or broken frontmatter | Load via `memory_get(label, scope)`; run `memory_doctor` |
+| Journal tools missing | Journal is opt-in | Set `journal.enabled` in `agent-memory.json`, restart |
+| "Oversized" warnings | Block over its `chars_limit` | `memory_oversized` lists them; compact with `memory_replace` or raise the limit intentionally |
+| Weak search ranking | Embeddings not installed — BM25 fallback is active | Expected. Enable embeddings only if the human wants semantic search |
+| Duplicate blocks about the same fact | Wrote without searching first | `memory_search` before every write; merge with `memory_replace`, retire the spare with `memory_archive` |
+
 ## What this fork adds over upstream 0.3.1
 
 - **Hybrid memory search** — BM25 ranking blended with the upstream score (tokenized, accent-aware),
@@ -25,6 +101,63 @@ Memory blocks: `memory_list`, `memory_get`, `memory_set`, `memory_replace`, `mem
 `memory_archive`, `memory_doctor`, `memory_oversized`.
 
 Journal (opt-in): `journal_write`, `journal_read`, `journal_search`, `journal_mark_consolidated`.
+
+## How memory reaches your agent: auto-inject vs on-demand
+
+This is the core mechanism — two delivery modes per block:
+
+### Auto-inject (`inject: true`, the default)
+
+The block's full text is rendered into the agent's context on every session (and re-injected
+after compaction). Use it for tiny, always-relevant facts: who the owner is, standing preferences,
+current project state. It costs tokens on every turn, so keep these blocks small.
+
+### On-demand (`inject: false`)
+
+Only the block's `label`, `description` and `limit` appear in a catalog at the top of the prompt.
+The full text is **not** in context until the agent loads it with `memory_get(label, scope)` when
+the topic actually comes up. Use it for large, reference or project-specific blocks.
+
+```markdown
+---
+label: owner-prefs
+description: Standing preferences of the owner. Always relevant, keep tiny.
+limit: 1000
+inject: true
+---
+- Prefers dense, functional panels over marketing pages.
+```
+
+```markdown
+---
+label: proj-old-system
+description: Reference for the legacy billing system. Load only when working on billing.
+limit: 20000
+inject: false
+---
+(much more text here — it does not cost context until loaded)
+```
+
+### Teach your agent the rules (recommended)
+
+The plugin gives the model tools; the *policy* is yours to state. Paste something like this
+into your `AGENTS.md` / agent instructions:
+
+```text
+Memory:
+- Durable fact about the owner or this project -> memory_search first (anti-duplicate),
+  then memory_set / memory_replace, at the moment you learn it — not at session end.
+- Dated episode (decision, bug, lesson, correction) -> journal_write; recall with
+  journal_search / journal_read.
+- inject:true blocks arrive in context automatically; inject:false blocks are catalog-only —
+  load with memory_get(label, scope) when the topic or active project matches.
+- Correct in place with memory_replace. Don't append duplicates, don't delete history
+  because it "looks stale" — record what you observed.
+- Only durable, owner-stated facts that change future answers. No logs, no inferences,
+  nothing the code/git already answers.
+- Sensitive personal data only with the owner's explicit consent, minimum necessary.
+- Never narrate what you stored. Just use it.
+```
 
 ## Install
 
@@ -75,6 +208,7 @@ Each block is a markdown file with YAML frontmatter:
 | `description` | string | generic | Tells the agent how to use this block |
 | `limit` | integer | 5000 | Soft in-context character budget |
 | `read_only` | boolean | false | Prevent agent from modifying |
+| `inject` | boolean | true | `false` = on-demand: catalog entry only, full text loaded via `memory_get` |
 
 Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
 compact it with `memory_replace` or raise the limit deliberately.
