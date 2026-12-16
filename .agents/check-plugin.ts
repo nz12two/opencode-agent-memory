@@ -5,18 +5,27 @@ import { join } from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import type { SessionContext } from "@opencode/plugin/promise/session";
 import type { Info as ToolInfo, ToolContext } from "@opencode/plugin/promise/tool";
-import { env } from "@huggingface/transformers";
 import MemoryPlugin from "../index";
 
 // Exercise real v2 registrations directly, without an LLM or test mocks.
-env.allowRemoteModels = false;
+// @huggingface/transformers is an optional peer dep: absent in CI, the
+// plugin runs on the BM25 fallback and this smoke check must run anyway.
+try {
+  const specifier: string = "@huggingface/transformers";
+  const { env } = await import(specifier);
+  env.allowRemoteModels = false;
+} catch {
+  // Optional peer not installed: embeddings disabled, exercise the fallback.
+}
 // Bun captures the home directory at startup, so isolation needs a new process.
 if (!process.argv.includes("--isolated")) {
   const root = await mkdtemp(join(tmpdir(), "agent-memory-smoke-"));
   let result: number;
   try {
     result = Bun.spawnSync([process.execPath, import.meta.path, "--isolated"], {
-      env: { ...process.env, HOME: root },
+      // Bun reads USERPROFILE (not HOME) for homedir() on Windows; without
+      // this the isolated child runs against the real home/journal.
+      env: { ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: join(root, ".config") },
       stdout: "inherit",
       stderr: "inherit",
     }).exitCode;
@@ -55,13 +64,17 @@ const context = {
 await MemoryPlugin.setup(context);
 assert.equal(MemoryPlugin.id, "opencode-agent-memory");
 assert.deepEqual(Object.keys(tools).sort(), [
+  "journal_mark_consolidated",
   "journal_read",
   "journal_search",
   "journal_write",
+  "memory_archive",
+  "memory_doctor",
   "memory_get",
   "memory_list",
   "memory_oversized",
   "memory_replace",
+  "memory_search",
   "memory_set",
 ]);
 assert.ok(contextHook);
