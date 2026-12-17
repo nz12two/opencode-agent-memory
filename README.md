@@ -193,6 +193,20 @@ Key switches: `memory.enabled`, `memory.disable_global` (project-only memory),
 the journal), `journal.auto_capture_ttl_days` (default `30` — auto-captured entries older than
 this are purged on startup; manual entries are kept).
 
+### Journal data handling
+
+The journal is plain Markdown under `~/.config/opencode/journal/` — it never leaves your
+machine unless you commit or sync it yourself.
+
+- Auto-capture is **off unless you set `journal.auto_capture: true`**. When on, it stores the
+  user and assistant text of each completed turn (clipped, tool output excluded), tagged
+  `auto-capture`.
+- Secret scrubbing is **best-effort, not a guarantee**: known token shapes (API keys, JWTs,
+  bearer headers, private-key blocks, `key=value` credential pairs) are replaced with
+  `[REDACTED]` before writing. Treat the journal as sensitive anyway.
+- `journal.auto_capture_ttl_days` deletes old auto-captured entries (and their embedding
+  sidecars) at startup. Entries you wrote yourself with `journal_write` are never auto-deleted.
+
 ## Embeddings are optional
 
 `@huggingface/transformers` is an **optional peer dependency** — a plain `bun install` does not
