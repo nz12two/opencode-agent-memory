@@ -5,6 +5,8 @@
   },
   "journal": {
     "enabled": true,
+    "auto_capture": false,
+    "auto_capture_ttl_days": 30,
     "tags": [
       {
         "name": "bug",

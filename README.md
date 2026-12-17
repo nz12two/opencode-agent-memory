@@ -71,7 +71,7 @@ below — that block is written to be copied verbatim.
 | Global blocks | `~/.config/opencode/memory/` |
 | Project blocks | `<project>/.opencode/memory/` |
 | Config | `~/.config/opencode/agent-memory.json` (copy `agent-memory.example.json`) |
-| Key switches | `memory.enabled`, `memory.disable_global`, `journal.enabled`, `journal.tags` |
+| Key switches | `memory.enabled`, `memory.disable_global`, `journal.enabled`, `journal.auto_capture`, `journal.auto_capture_ttl_days`, `journal.tags` |
 
 ### Troubleshooting
 
@@ -94,6 +94,11 @@ below — that block is written to be copied verbatim.
 - **`memory_archive`** — retire a block without deleting history.
 - **`memory_doctor`** — health check for your blocks (oversized, missing descriptions, bad frontmatter).
 - **Keyed locks** — concurrent writes to the same block/journal file are serialized.
+- **Opt-in journal auto-capture with redaction and expiry** — `journal.auto_capture` (default
+  `false`) stores a short summary of each completed turn (user/assistant text, no tool output)
+  with the `auto-capture` tag; known token/secret shapes are redacted before writing; entries
+  older than `journal.auto_capture_ttl_days` (default `30`) are purged at startup. Manual
+  `journal_write` entries are never auto-deleted.
 
 ## Tools
 
@@ -183,7 +188,10 @@ Restart OpenCode. Blocks live in `~/.config/opencode/memory/` (global) and `.ope
 
 Copy `agent-memory.example.json` to `~/.config/opencode/agent-memory.json` and tweak.
 Key switches: `memory.enabled`, `memory.disable_global` (project-only memory),
-`journal.enabled` (journal is opt-in), `journal.tags` (free-form classification hints).
+`journal.enabled` (journal is opt-in), `journal.tags` (free-form classification hints),
+`journal.auto_capture` (opt-in; default `false` — store a summary of every completed turn in
+the journal), `journal.auto_capture_ttl_days` (default `30` — auto-captured entries older than
+this are purged on startup; manual entries are kept).
 
 ## Embeddings are optional
 
