@@ -311,10 +311,27 @@ describe("memory plugin configuration", () => {
     await expect(fs.access(path.join(directory, ".opencode", "memory"))).rejects.toThrow();
   });
 
-  test("auto-capture writes one journal entry per completed turn", async () => {
+  test("auto-capture is off by default even with journal enabled", async () => {
     await fs.writeFile(
       path.join(configDir, "agent-memory.json"),
       JSON.stringify({ journal: { enabled: true } }),
+    );
+    const history = [
+      { id: "m1", type: "user", parts: [{ type: "text", text: "pergunta privada" }] },
+      { id: "m2", type: "assistant", parts: [{ type: "text", text: "resposta privada" }] },
+    ];
+    const contexts = new Map<string, unknown[]>([["test-session", history]]);
+    const { contextHook } = await setupPlugin(directory, undefined, contexts);
+    await contextHook(request());
+    const journalDir = path.join(configDir, "journal");
+    const files = await fs.readdir(journalDir).catch(() => []);
+    expect(files.filter((f) => f.endsWith(".md"))).toHaveLength(0);
+  });
+
+  test("auto-capture writes one journal entry per completed turn when opted in and redacts secrets", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true } }),
     );
     const journalDir = path.join(configDir, "journal");
     const history = [
@@ -323,7 +340,7 @@ describe("memory plugin configuration", () => {
         id: "m2",
         type: "assistant",
         parts: [
-          { type: "text", text: "resposta de teste" },
+          { type: "text", text: "resposta de teste senha=super-secreta-123" },
           { type: "tool", text: "segredo-nao-capturar" },
         ],
       },
@@ -337,10 +354,31 @@ describe("memory plugin configuration", () => {
     expect(body).toContain("auto: pergunta de teste");
     expect(body).toContain("resposta de teste");
     expect(body).not.toContain("segredo-nao-capturar");
+    expect(body).not.toContain("super-secreta-123");
+    expect(body).toContain("[REDACTED]");
     expect(body).toContain("auto-capture");
     await contextHook(request());
     const files2 = (await fs.readdir(journalDir)).filter((f) => f.endsWith(".md"));
     expect(files2).toHaveLength(1);
+  });
+
+  test("auto-capture purge deletes expired auto entries and keeps manual ones", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true, auto_capture_ttl_days: 30 } }),
+    );
+    const journalDir = path.join(configDir, "journal");
+    await fs.mkdir(journalDir, { recursive: true });
+    const old = new Date(Date.now() - 40 * 86400000).toISOString();
+    const fresh = new Date().toISOString();
+    const doc = (title: string, created: string, tags: string[]) =>
+      `---\ntitle: ${JSON.stringify(title)}\ncreated: ${created}\ntags: ${JSON.stringify(tags)}\n---\n\nbody\n`;
+    await fs.writeFile(path.join(journalDir, "old-auto.md"), doc("auto: velho", old, ["auto-capture"]));
+    await fs.writeFile(path.join(journalDir, "old-manual.md"), doc("manual velho", old, ["manual"]));
+    await fs.writeFile(path.join(journalDir, "new-auto.md"), doc("auto: novo", fresh, ["auto-capture"]));
+    await setupPlugin(directory);
+    const remaining = (await fs.readdir(journalDir)).sort();
+    expect(remaining).toEqual(["new-auto.md", "old-manual.md"]);
   });
 
   test("invalid memory settings stop initialization before seeding", async () => {

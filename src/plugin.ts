@@ -10,6 +10,7 @@ import {
 } from "./journal";
 import { createMemoryStore } from "./memory";
 import { renderMemoryBlocks } from "./prompt";
+import { redactSecrets } from "./redact";
 import { createSnapshotStore } from "./snapshot";
 import {
   JournalMarkConsolidated,
@@ -64,6 +65,10 @@ const MemoryPlugin = Plugin.define({
 
     // Journal: opt-in via ~/.config/opencode/agent-memory.json
     const journalEnabled = config.journal?.enabled === true;
+    // Auto-capture stores user/assistant text without being asked; it is a
+    // separate explicit opt-in (journal.auto_capture, default false).
+    const autoCapture = journalEnabled && config.journal?.auto_capture === true;
+    const autoCaptureTtlDays = config.journal?.auto_capture_ttl_days ?? 30;
 
     // Keep request metadata isolated when multiple sessions run concurrently.
     const journalModels = new Map<string, { model: string; provider: string }>();
@@ -99,6 +104,11 @@ const MemoryPlugin = Plugin.define({
         JournalMarkConsolidated(journalStore),
       );
       journalSystemNote = buildJournalSystemNote(config.journal?.tags);
+      if (autoCapture) {
+        await journalStore.purgeAutoCapture(autoCaptureTtlDays).catch((error) => {
+          console.warn("[opencode-agent-memory] Could not purge expired auto-capture entries", error);
+        });
+      }
     }
 
     // Auto-capture: journal sem captura vira intencao (medido 2026-12-15:
@@ -109,7 +119,7 @@ const MemoryPlugin = Plugin.define({
     const captureWarned = new Set<string>();
     const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
     const autoCaptureTurn = async (sessionID: string): Promise<void> => {
-      if (!journalStore || !sessionID) return;
+      if (!autoCapture || !journalStore || !sessionID) return;
       try {
         const history = (await ctx.session.context({ sessionID })) as unknown as Array<
           Record<string, unknown>
@@ -148,14 +158,16 @@ const MemoryPlugin = Plugin.define({
         if (asstIdx < 0 || !asstText) return;
         const key = asstId || `${asstIdx}:${asstText.length}:${asstText.slice(0, 64)}`;
         if (lastCapturedTurn.get(sessionID) === key) return;
-        const firstLine = userText.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";
+        const safeUser = redactSecrets(userText);
+        const safeAsst = redactSecrets(asstText);
+        const firstLine = safeUser.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";
         const model = journalModels.get(sessionID);
         await journalStore.write({
           title: `auto: ${clip(firstLine || "turno sem texto do usuario", 80)}`,
           body: [
             "Auto-captura de turno (plugin, session.idle/context).",
-            userText ? `\nUSER: ${clip(userText.replace(/\s+/g, " "), 600)}` : "",
-            `\nASSISTANT: ${clip(asstText.replace(/\s+/g, " "), 1200)}`,
+            safeUser ? `\nUSER: ${clip(safeUser.replace(/\s+/g, " "), 600)}` : "",
+            `\nASSISTANT: ${clip(safeAsst.replace(/\s+/g, " "), 1200)}`,
           ].join(""),
           project: directory,
           model: model?.model ?? "",

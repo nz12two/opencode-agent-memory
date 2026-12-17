@@ -20,6 +20,10 @@ const ConfigSchema = z.looseObject({
   journal: z
     .looseObject({
       enabled: z.boolean().optional(),
+      // Auto-capture of completed turns is opt-in (default false).
+      auto_capture: z.boolean().optional(),
+      // Age at which auto-captured entries are purged (default 30 days).
+      auto_capture_ttl_days: z.number().int().positive().optional(),
       tags: z.array(TagSchema).optional(),
     })
     .optional()
@@ -315,6 +319,9 @@ export type JournalStore = {
   // into blocks (or deciding there is nothing durable to fold).
   consolidationStatus(): Promise<{ pending: number; lastConsolidatedAt: string | null }>;
   markConsolidated(): Promise<void>;
+  // Delete auto-captured entries older than maxAgeDays (and their embedding
+  // sidecars). Manually written entries are never touched. Returns the count.
+  purgeAutoCapture(maxAgeDays: number): Promise<number>;
 
   search(query: {
     text?: string;
@@ -449,6 +456,33 @@ export function createJournalStore(configDir?: string): JournalStore {
       await fs.mkdir(journalDir, { recursive: true });
       const markerPath = path.join(journalDir, ".consolidation-marker");
       await atomicWriteFile(markerPath, `${new Date().toISOString()}\n`);
+    },
+
+    async purgeAutoCapture(maxAgeDays) {
+      const cutoffMs = Date.now() - maxAgeDays * 86400000;
+      let deleted = 0;
+      let files: string[];
+      try {
+        files = (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"));
+      } catch {
+        return 0;
+      }
+      for (const file of files) {
+        const filePath = path.join(journalDir, file);
+        let entry: JournalEntry;
+        try {
+          entry = await readEntryFile(filePath);
+        } catch {
+          continue; // invalid entries are reported by search; don't delete them here
+        }
+        if (!entry.tags.includes("auto-capture")) continue;
+        if (entry.created.getTime() >= cutoffMs) continue;
+        await fs.rm(filePath, { force: true });
+        await fs.rm(embeddingPath(filePath), { force: true }).catch(() => {});
+        entryCache.delete(file);
+        deleted++;
+      }
+      return deleted;
     },
 
     async search(query) {
