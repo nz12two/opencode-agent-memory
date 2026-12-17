@@ -99,6 +99,14 @@ export type JournalEntry = {
   filePath: string;
 };
 
+// Parse the creation instant from an entry filename (YYYYMMDD-HHMMSS-mmm.md).
+function entryCreatedMs(file: string): number | undefined {
+  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})\.md$/.exec(file);
+  if (!match) return undefined;
+  const [, y, mo, d, h, mi, s, ms] = match;
+  return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), Number(ms));
+}
+
 function entryFilename(date: Date): string {
   const pad = (n: number, len = 2) => String(n).padStart(len, "0");
   return [
@@ -426,14 +434,21 @@ export function createJournalStore(configDir?: string): JournalStore {
 
     async consolidationStatus() {
       const markerPath = path.join(journalDir, ".consolidation-marker");
-      let markerMtimeMs: number | undefined;
+      let markerUpToMs: number | undefined;
       let lastConsolidatedAt: string | null = null;
       try {
-        const markerStat = await fs.stat(markerPath);
-        markerMtimeMs = markerStat.mtimeMs;
-        lastConsolidatedAt = markerStat.mtime.toISOString();
+        const raw = (await fs.readFile(markerPath, "utf-8")).trim();
+        if (raw.startsWith("{")) {
+          const parsed = JSON.parse(raw) as { at?: string; upto?: number };
+          lastConsolidatedAt = parsed.at ?? null;
+          markerUpToMs = typeof parsed.upto === "number" ? parsed.upto : 0;
+        } else {
+          // Legacy marker: plain ISO timestamp of the consolidation moment.
+          lastConsolidatedAt = raw || null;
+          markerUpToMs = Date.parse(raw);
+        }
       } catch {
-        markerMtimeMs = undefined;
+        markerUpToMs = undefined;
       }
       let files: string[] = [];
       try {
@@ -441,13 +456,15 @@ export function createJournalStore(configDir?: string): JournalStore {
       } catch {
         files = [];
       }
-      if (markerMtimeMs === undefined) {
+      if (markerUpToMs === undefined || Number.isNaN(markerUpToMs)) {
         return { pending: files.length, lastConsolidatedAt: null };
       }
+      // Compare entry IDs (not file mtimes): filesystem mtime granularity can
+      // tie an entry with the marker written right before it.
       let pending = 0;
       for (const file of files) {
-        const stat = await fs.stat(path.join(journalDir, file)).catch(() => undefined);
-        if (stat && stat.mtimeMs > markerMtimeMs) pending++;
+        const createdMs = entryCreatedMs(file);
+        if (createdMs !== undefined && createdMs > markerUpToMs) pending++;
       }
       return { pending, lastConsolidatedAt };
     },
@@ -455,7 +472,17 @@ export function createJournalStore(configDir?: string): JournalStore {
     async markConsolidated() {
       await fs.mkdir(journalDir, { recursive: true });
       const markerPath = path.join(journalDir, ".consolidation-marker");
-      await atomicWriteFile(markerPath, `${new Date().toISOString()}\n`);
+      let upto = 0;
+      try {
+        for (const file of (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"))) {
+          const createdMs = entryCreatedMs(file);
+          if (createdMs !== undefined && createdMs > upto) upto = createdMs;
+        }
+      } catch {
+        // No entries yet: upto stays 0 and every future entry is pending.
+      }
+      const marker = JSON.stringify({ at: new Date().toISOString(), upto });
+      await atomicWriteFile(markerPath, `${marker}\n`);
     },
 
     async purgeAutoCapture(maxAgeDays) {
