@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { bm25Score, createJournalStore, loadConfig, tokenizeForSearch } from "./journal";
+import { bm25Score, createJournalStore, loadConfig, titleMatches, tokenizeForSearch } from "./journal";
 
 // Mock the embeddings module to avoid downloading a real model in tests
 mock.module("./embeddings", () => ({
@@ -611,6 +611,113 @@ describe("journal store", () => {
       bm25Score(["decisao", "final"], other, df, 2, avg),
     );
     expect(bm25Score(["decisao", "final"], other, df, 2, avg)).toBe(0);
+  });
+
+  test("titleMatches only matches when the title contains the query", () => {
+    expect(titleMatches("revisar a memoria do plugin", "memoria")).toBe(false);
+    expect(titleMatches("revisar a memoria do plugin", "revisar a memoria do plugin")).toBe(true);
+    expect(titleMatches("memoria", "memoria do plugin")).toBe(true);
+  });
+
+  test("entries without created use the filename timestamp and respect date bounds", async () => {
+    const dir = await mkTmpDir();
+    tmpDir = dir;
+    const journalDir = path.join(dir, "journal");
+    await fs.mkdir(journalDir);
+    await fs.writeFile(path.join(journalDir, "20260101-120000-000.md"), "---\ntitle: no created\n---\nbody\n");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = createJournalStore(dir);
+      const result = await store.search({});
+      expect(result.entries[0]!.created.toISOString()).toBe("2026-01-01T12:00:00.000Z");
+      expect((await store.search({ since: "2026-01-02" })).total).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("entries with no parseable timestamp warn once and fall back to now", async () => {
+    const dir = await mkTmpDir();
+    tmpDir = dir;
+    const journalDir = path.join(dir, "journal");
+    await fs.mkdir(journalDir);
+    await fs.writeFile(path.join(journalDir, "handwritten.md"), "---\ntitle: no dates\n---\nbody\n");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await createJournalStore(dir).search({});
+      await createJournalStore(dir).search({});
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("search filters by session", async () => {
+    const dir = await mkTmpDir();
+    tmpDir = dir;
+    const store = createJournalStore(dir);
+    await store.write({ title: "Session one", body: "...", sessionId: "session-1" });
+    await new Promise((r) => setTimeout(r, 5));
+    await store.write({ title: "Session two", body: "...", sessionId: "session-2" });
+    const result = await store.search({ session: "session-1" });
+    expect(result.total).toBe(1);
+    expect(result.entries[0]!.title).toBe("Session one");
+  });
+
+  test("consolidation markers are per project and fall back to the legacy marker", async () => {
+    const dir = await mkTmpDir();
+    tmpDir = dir;
+    const store = createJournalStore(dir);
+    await store.write({ title: "A entry", body: "a", project: "/proj/a" });
+    await new Promise((r) => setTimeout(r, 5));
+    await store.write({ title: "B entry", body: "b", project: "/proj/b" });
+
+    expect((await store.consolidationStatus("/proj/a")).pending).toBe(1);
+    expect((await store.consolidationStatus("/proj/b")).pending).toBe(1);
+    await store.markConsolidated("/proj/a");
+    expect((await store.consolidationStatus("/proj/a")).pending).toBe(0);
+    expect((await store.consolidationStatus("/proj/b")).pending).toBe(1);
+    const markers = JSON.parse(
+      await fs.readFile(path.join(dir, "journal", ".consolidation-markers.json"), "utf-8"),
+    );
+    expect(Object.keys(markers)).toEqual(["/proj/a"]);
+
+    // Legacy marker is the base for a project without its own marker.
+    await store.markConsolidated();
+    expect((await store.consolidationStatus("/proj/b")).pending).toBe(0);
+    expect((await store.consolidationStatus("/proj/a")).pending).toBe(0);
+  });
+
+  test("no-text search reads only the requested window", async () => {
+    const dir = await mkTmpDir();
+    tmpDir = dir;
+    const journalDir = path.join(dir, "journal");
+    await fs.mkdir(journalDir);
+    for (let index = 0; index < 60; index++) {
+      const id = `20260101-0000${String(index).padStart(2, "0")}-000`;
+      await fs.writeFile(path.join(journalDir, `${id}.md`), `---\ntitle: Entry ${index}\n---\nBody ${index}\n`);
+    }
+    const realReadFile = fs.readFile;
+    const readPaths: string[] = [];
+    const readFile = spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+      readPaths.push(String(args[0]));
+      return await (realReadFile as (...values: unknown[]) => Promise<unknown>)(...args);
+    }) as typeof fs.readFile);
+    try {
+      const result = await createJournalStore(dir).search({ limit: 5 });
+      expect(result.total).toBe(60);
+      expect(result.entries.map((entry) => entry.title)).toEqual([
+        "Entry 59",
+        "Entry 58",
+        "Entry 57",
+        "Entry 56",
+        "Entry 55",
+      ]);
+      expect(readPaths.filter((file) => file.endsWith(".md"))).toHaveLength(5);
+    } finally {
+      readFile.mockRestore();
+    }
   });
 
   test("importance breaks ties in text search ranking", async () => {
