@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import * as path from "node:path";
+
 import { Plugin } from "@opencode/plugin";
 import type { SessionContext } from "@opencode/plugin/promise/session";
 import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
@@ -101,7 +104,7 @@ const MemoryPlugin = Plugin.define({
         JournalWrite(journalStore, journalCtx),
         JournalRead(journalStore),
         JournalSearch(journalStore),
-        JournalMarkConsolidated(journalStore),
+        JournalMarkConsolidated(journalStore, journalCtx),
       );
       journalSystemNote = buildJournalSystemNote(config.journal?.tags);
       if (autoCapture) {
@@ -118,9 +121,28 @@ const MemoryPlugin = Plugin.define({
     const lastCapturedTurn = new Map<string, string>();
     const captureWarned = new Set<string>();
     const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+    // Subagent briefs start with this fixed sentence; the fallback below uses
+    // it only when the host does not expose session parentage.
+    const SUBAGENT_BRIEF_PREFIX = "You are a subagent spawned by another session.";
+
     const autoCaptureTurn = async (sessionID: string): Promise<void> => {
       if (!autoCapture || !journalStore || !sessionID) return;
       try {
+        // Child (subagent) sessions replay their parent's brief; capturing it
+        // would leak one project's context into the shared journal.
+        let parentKnown = false;
+        const sessionApi = ctx.session as {
+          get?: (input: { sessionID: string }) => Promise<{ parentID?: string } | undefined>;
+        };
+        if (typeof sessionApi.get === "function") {
+          try {
+            const info = await sessionApi.get({ sessionID });
+            parentKnown = true;
+            if (info?.parentID) return;
+          } catch {
+            // Host refused: fall back to the brief-prefix heuristic below.
+          }
+        }
         const history = (await ctx.session.context({ sessionID })) as unknown as Array<
           Record<string, unknown>
         >;
@@ -156,8 +178,16 @@ const MemoryPlugin = Plugin.define({
           }
         });
         if (asstIdx < 0 || !asstText) return;
+        if (!parentKnown) {
+          const firstUser = history.find((m) => itemRole(m) === "user" && itemText(m).trim());
+          if (firstUser && itemText(firstUser).trim().startsWith(SUBAGENT_BRIEF_PREFIX)) return;
+        }
         const key = asstId || `${asstIdx}:${asstText.length}:${asstText.slice(0, 64)}`;
         if (lastCapturedTurn.get(sessionID) === key) return;
+        // Durable content dedup: a restarted process must not re-capture the
+        // same user+assistant turn (the in-memory map dies with the process).
+        const captureHash = createHash("sha256").update(`${userText}\n${asstText}`).digest("hex");
+        if (await journalStore.hasCaptureHash(captureHash)) return;
         const safeUser = redactSecrets(userText);
         const safeAsst = redactSecrets(asstText);
         const firstLine = safeUser.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";
@@ -176,6 +206,7 @@ const MemoryPlugin = Plugin.define({
           tags: ["auto-capture"],
         });
         lastCapturedTurn.set(sessionID, key);
+        await journalStore.rememberCaptureHash(captureHash);
       } catch (error) {
         const sig = error instanceof Error ? error.message.slice(0, 80) : String(error);
         if (!captureWarned.has(sig)) {
@@ -201,7 +232,15 @@ const MemoryPlugin = Plugin.define({
               (event.type === "session.status" &&
                 (event.data as { status?: { type?: string } }).status?.type === "idle")
             ) {
-              await autoCaptureTurn(String((event.data as { sessionID?: string }).sessionID ?? ""));
+              const idleSessionID = String((event.data as { sessionID?: string }).sessionID ?? "");
+              await autoCaptureTurn(idleSessionID);
+              if (autoCapture && journalStore) {
+                // The TTL must hold in a long-lived process, not only at boot;
+                // the store throttles the purge to once per day.
+                await journalStore.purgeAutoCaptureThrottled(autoCaptureTtlDays).catch((error) => {
+                  console.warn("[opencode-agent-memory] Could not purge expired auto-capture entries", error);
+                });
+              }
             }
           }
         } catch (error) {
@@ -257,16 +296,27 @@ const MemoryPlugin = Plugin.define({
         // can see what happened recently without promoting episodes into
         // memory blocks. Titles only — detail stays one journal_search away.
         try {
-          const recent = await journalStore.search({ limit: 5 });
-          if (recent.entries.length > 0) {
-            const lines = recent.entries.map(
-              (e) => `- ${e.id} (${e.created.toISOString().slice(0, 10)}) ${e.title}`,
+          const sessionId = String(event.sessionID);
+          // Scope the digest to this project/session and drop auto-captures:
+          // the journal is shared, and unfiltered entries from other
+          // conversations were being read as memory of this one. Never fill
+          // the remaining slots from another project.
+          const recent = await journalStore.recentScoped({
+            project: directory,
+            sessionId,
+            excludeTags: ["auto-capture"],
+            limit: 5,
+          });
+          if (recent.length > 0) {
+            const lines = recent.map(
+              (e) =>
+                `- ${e.id} [${path.basename(e.project || "?")} ${(e.sessionId || "?").slice(0, 8)} ${e.created.toISOString().slice(0, 10)}] ${e.title}`,
             );
             // Stingy dreaming trigger: a marker only at >=5 unconsolidated
             // entries, so quiet sessions pay zero consolidation cost.
             let consolidationNote = "";
             try {
-              const status = await journalStore.consolidationStatus();
+              const status = await journalStore.consolidationStatus(directory);
               if (status.pending >= 5) {
                 consolidationNote =
                   `\n<consolidation_due>${status.pending} journal entries since last consolidation (threshold 5). ` +

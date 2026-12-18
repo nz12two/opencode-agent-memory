@@ -1,3 +1,5 @@
+import * as path from "node:path";
+
 import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
 
 import type { JournalStore } from "./journal";
@@ -500,7 +502,7 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
   };
 }
 
-export function JournalMarkConsolidated(store: JournalStore): ToolInfo {
+export function JournalMarkConsolidated(store: JournalStore, ctx?: JournalContext): ToolInfo {
   return {
     name: "journal_mark_consolidated",
     description:
@@ -509,8 +511,11 @@ export function JournalMarkConsolidated(store: JournalStore): ToolInfo {
       "<consolidation_due> marker asked for it.",
     input: { type: "object", properties: {}, additionalProperties: false },
     async execute() {
-      await store.markConsolidated();
-      const status = await store.consolidationStatus();
+      // Per-project marker: consolidating in project A must not hide
+      // project B's pending entries.
+      const project = ctx?.directory;
+      await store.markConsolidated(project);
+      const status = await store.consolidationStatus(project);
       return { content: `Journal consolidation marked (pending=${status.pending}).` };
     },
   };
@@ -619,6 +624,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
       properties: {
         text: { type: "string" },
         project: { type: "string" },
+        session: { type: "string", description: "Only entries captured by this session id." },
         tags: { type: "string" },
         since: { type: "string" },
         until: { type: "string" },
@@ -631,6 +637,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
       const args = input as {
         text?: string;
         project?: string;
+        session?: string;
         tags?: string;
         since?: string;
         until?: string;
@@ -647,6 +654,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
       const result = await store.search({
         text: args.text,
         project: args.project,
+        session: args.session,
         tags,
         since: args.since,
         until: args.until,
@@ -674,7 +682,9 @@ export function JournalSearch(store: JournalStore): ToolInfo {
           e.tags.length > 0
             ? ` [${e.tags.join(", ")}]`
             : "";
-        return `${e.id}\n  ${e.title}${tagStr}\n  ${e.created.toISOString()}`;
+        const project = e.project ? path.basename(e.project) : "?";
+        const session = e.sessionId ? e.sessionId.slice(0, 8) : "?";
+        return `${e.id}\n  ${e.title}${tagStr}\n  ${e.created.toISOString()}\n  from=${project} session=${session}`;
       });
 
       return { content: `${header}${tagsLine}\n\n${lines.join("\n\n")}` };
