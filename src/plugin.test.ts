@@ -26,6 +26,7 @@ async function setupPlugin(
   directory: string,
   events?: AsyncIterable<unknown>,
   sessionContexts = new Map<string, unknown[]>(),
+  sessionGet?: (sessionID: string) => unknown,
 ) {
   const tools: Record<string, ToolInfo> = {};
   let contextHook: ContextHook | undefined;
@@ -41,6 +42,9 @@ async function setupPlugin(
     session: {
       context: async ({ sessionID }: { sessionID: string }) =>
         sessionContexts.get(String(sessionID)) ?? [],
+      get: sessionGet
+        ? async ({ sessionID }: { sessionID: string }) => sessionGet(String(sessionID))
+        : undefined,
       hook: async (name: string, hook: ContextHook) => {
         if (name === "context") contextHook = hook;
         if (name === "compaction") compactionHook = hook;
@@ -379,6 +383,135 @@ describe("memory plugin configuration", () => {
     await setupPlugin(directory);
     const remaining = (await fs.readdir(journalDir)).sort();
     expect(remaining).toEqual(["new-auto.md", "old-manual.md"]);
+  });
+
+  test("journal digest only shows this project/session and never auto-captures", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true } }),
+    );
+    const journalDir = path.join(configDir, "journal");
+    await fs.mkdir(journalDir, { recursive: true });
+    const doc = (title: string, project: string, session: string, tags: string[]) =>
+      `---\ntitle: ${JSON.stringify(title)}\nproject: ${JSON.stringify(project)}\nsession_id: ${session}\ncreated: 2026-12-18T12:00:00.000Z\ntags: ${JSON.stringify(tags)}\n---\n\nbody\n`;
+    await fs.writeFile(path.join(journalDir, "20261218-120000-001.md"), doc("mine same project", directory, "other-session", ["projeto"]));
+    await fs.writeFile(path.join(journalDir, "20261218-120000-002.md"), doc("mine same session", "/elsewhere", "test-session", ["projeto"]));
+    await fs.writeFile(path.join(journalDir, "20261218-120000-003.md"), doc("auto from elsewhere", "/elsewhere", "other-session", ["auto-capture"]));
+    await fs.writeFile(path.join(journalDir, "20261218-120000-004.md"), doc("other project", "/elsewhere", "other-session", ["projeto"]));
+
+    const { contextHook } = await setupPlugin(directory);
+    const event = request();
+    await contextHook(event);
+
+    const digest = event.system.find((part) => part.text.includes("<recent_journal>"))?.text ?? "";
+    expect(digest).toContain("mine same project");
+    expect(digest).toContain("mine same session");
+    expect(digest).not.toContain("auto from elsewhere");
+    expect(digest).not.toContain("other project");
+    expect(digest).toContain("[project other-se 2026-12-18]");
+    expect(digest).toContain("[elsewhere test-ses 2026-12-18]");
+  });
+
+  test("auto-capture dedup survives a process restart", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true } }),
+    );
+    const history = [
+      { id: "m1", type: "user", parts: [{ type: "text", text: "same question" }] },
+      { id: "m2", type: "assistant", parts: [{ type: "text", text: "same answer" }] },
+    ];
+    const contexts = new Map<string, unknown[]>([["test-session", history]]);
+    const first = await setupPlugin(directory, undefined, contexts);
+    await first.contextHook(request());
+    const journalDir = path.join(configDir, "journal");
+    expect((await fs.readdir(journalDir)).filter((file) => file.endsWith(".md"))).toHaveLength(1);
+    await first.cleanup?.();
+
+    // New process: the in-memory dedup map is empty, the durable state is not.
+    const second = await setupPlugin(directory, undefined, contexts);
+    await second.contextHook(request());
+    expect((await fs.readdir(journalDir)).filter((file) => file.endsWith(".md"))).toHaveLength(1);
+    await second.cleanup?.();
+  });
+
+  test("auto-capture skips child sessions reported by the session API", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true } }),
+    );
+    const history = [
+      { id: "m1", type: "user", parts: [{ type: "text", text: "sub task" }] },
+      { id: "m2", type: "assistant", parts: [{ type: "text", text: "done" }] },
+    ];
+    const contexts = new Map<string, unknown[]>([["child-session", history]]);
+    const { contextHook, cleanup } = await setupPlugin(
+      directory,
+      undefined,
+      contexts,
+      (sessionID) => (sessionID === "child-session" ? { parentID: "ses_parent" } : {}),
+    );
+    await contextHook(request(undefined, "child-session"));
+    const files = await fs.readdir(path.join(configDir, "journal")).catch(() => [] as string[]);
+    expect(files.filter((file) => file.endsWith(".md"))).toHaveLength(0);
+    await cleanup?.();
+  });
+
+  test("auto-capture skips subagent briefs when session parentage is unavailable", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true } }),
+    );
+    const history = [
+      { id: "m1", type: "user", parts: [{ type: "text", text: "You are a subagent spawned by another session. Task: x" }] },
+      { id: "m2", type: "assistant", parts: [{ type: "text", text: "done" }] },
+    ];
+    const contexts = new Map<string, unknown[]>([["test-session", history]]);
+    const { contextHook, cleanup } = await setupPlugin(directory, undefined, contexts);
+    await contextHook(request());
+    const files = await fs.readdir(path.join(configDir, "journal")).catch(() => [] as string[]);
+    expect(files.filter((file) => file.endsWith(".md"))).toHaveLength(0);
+    await cleanup?.();
+  });
+
+  test("idle purges expired auto-captures at most once a day", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({ journal: { enabled: true, auto_capture: true, auto_capture_ttl_days: 30 } }),
+    );
+    const journalDir = path.join(configDir, "journal");
+    await fs.mkdir(journalDir, { recursive: true });
+    const gates: Array<() => void> = [];
+    const gate = () => new Promise<void>((resolve) => gates.push(resolve));
+    const first = gate();
+    const second = gate();
+    const events = (async function* () {
+      await first;
+      yield { type: "session.idle", data: { sessionID: "test-session" } };
+      await second;
+      yield { type: "session.idle", data: { sessionID: "test-session" } };
+    })();
+    const { cleanup } = await setupPlugin(directory, events);
+
+    // Created after the boot purge, so only the idle purge can delete it.
+    const old = new Date(Date.now() - 40 * 86400000).toISOString();
+    const oldPath = path.join(journalDir, "old-auto.md");
+    await fs.writeFile(oldPath, `---\ntitle: "auto: velho"\ncreated: ${old}\ntags: ["auto-capture"]\n---\n\nbody\n`);
+    const exists = (file: string) => fs.access(file).then(() => true, () => false);
+
+    await fs.writeFile(path.join(journalDir, ".last-purge"), new Date().toISOString());
+    gates[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await exists(oldPath)).toBe(true);
+
+    await fs.rm(path.join(journalDir, ".last-purge"));
+    gates[1]!();
+    const deadline = Date.now() + 2000;
+    while ((await exists(oldPath)) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(await exists(oldPath)).toBe(false);
+    await cleanup?.();
   });
 
   test("invalid memory settings stop initialization before seeding", async () => {

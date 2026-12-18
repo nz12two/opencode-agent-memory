@@ -157,11 +157,13 @@ function parseDateBound(value: string | undefined, endOfDay: boolean, label: str
   return date;
 }
 
-function titleMatches(queryText: string, title: string): boolean {
+export function titleMatches(queryText: string, title: string): boolean {
   const query = foldText(queryText).trim();
   if (!query) return false;
   const normalizedTitle = foldText(title).trim();
-  return normalizedTitle.includes(query) || query.includes(normalizedTitle);
+  // Only title-contains-query. The inverted direction let a short title
+  // ("memoria") force the 0.9 title override on any query mentioning it.
+  return normalizedTitle.includes(query);
 }
 
 // --- BM25 hybrid recall ---------------------------------------------------
@@ -214,8 +216,23 @@ function clampImportance(value: number | undefined): number {
   return Math.min(5, Math.max(1, Math.round(value)));
 }
 
+const warnedMissingCreated = new Set<string>();
+
 function parseCreated(value: string | Date | undefined, filePath: string): Date {
-  if (!value) return new Date();
+  if (!value) {
+    // Handwritten entries may lack `created`; the filename timestamp is the
+    // write instant, so the entry keeps ageing instead of being pinned to
+    // "now" forever (which maxed recency and broke since/until).
+    const fromName = entryCreatedMs(path.basename(filePath));
+    if (fromName !== undefined) return new Date(fromName);
+    if (!warnedMissingCreated.has(filePath)) {
+      warnedMissingCreated.add(filePath);
+      console.warn(
+        `[opencode-agent-memory] Journal entry without created timestamp or parseable filename: ${filePath}; using current time.`,
+      );
+    }
+    return new Date();
+  }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     throw new Error(`Invalid journal created timestamp in ${filePath}: ${String(value)}`);
@@ -325,15 +342,33 @@ export type JournalStore = {
   // consolidation marker. The plugin surfaces a note only at >= threshold;
   // `markConsolidated` is called by the agent after folding pending entries
   // into blocks (or deciding there is nothing durable to fold).
-  consolidationStatus(): Promise<{ pending: number; lastConsolidatedAt: string | null }>;
-  markConsolidated(): Promise<void>;
+  consolidationStatus(project?: string): Promise<{ pending: number; lastConsolidatedAt: string | null }>;
+  markConsolidated(project?: string): Promise<void>;
   // Delete auto-captured entries older than maxAgeDays (and their embedding
   // sidecars). Manually written entries are never touched. Returns the count.
   purgeAutoCapture(maxAgeDays: number): Promise<number>;
+  // Same purge, at most once per intervalMs (timestamp kept in `.last-purge`),
+  // so a long-lived process honours the TTL without purging on every idle.
+  purgeAutoCaptureThrottled(maxAgeDays: number, intervalMs?: number): Promise<number | undefined>;
+
+  // Durable auto-capture dedup: hashes persist in `.capture-state.json`
+  // (cap 500), so a restarted process does not re-capture the same turn.
+  hasCaptureHash(hash: string): Promise<boolean>;
+  rememberCaptureHash(hash: string): Promise<void>;
+
+  // Newest entries scoped to one project or session, read lazily until
+  // `limit` matches (never filled with entries from another project).
+  recentScoped(opts: {
+    project: string;
+    sessionId: string;
+    excludeTags?: string[];
+    limit: number;
+  }): Promise<JournalEntry[]>;
 
   search(query: {
     text?: string;
     project?: string;
+    session?: string;
     tags?: string[];
     since?: string;
     until?: string;
@@ -349,6 +384,60 @@ export function createJournalStore(configDir?: string): JournalStore {
   );
   const entryCache = new Map<string, CachedEntry>();
   const warnedInvalidEntries = new Set<string>();
+
+  const markersPath = path.join(journalDir, ".consolidation-markers.json");
+  const legacyMarkerPath = path.join(journalDir, ".consolidation-marker");
+  const metaCache = new Map<string, { createdMs: number; project: string }>();
+
+  const readProjectMarkers = async (): Promise<Record<string, { at?: string; upto?: number }>> => {
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(markersPath, "utf-8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return parsed as Record<string, { at?: string; upto?: number }>;
+    } catch {
+      return {};
+    }
+  };
+
+  const readLegacyMarker = async (): Promise<{ at: string | null; upto?: number }> => {
+    try {
+      const raw = (await fs.readFile(legacyMarkerPath, "utf-8")).trim();
+      if (raw.startsWith("{")) {
+        const parsed = JSON.parse(raw) as { at?: string; upto?: number };
+        return { at: parsed.at ?? null, upto: typeof parsed.upto === "number" ? parsed.upto : 0 };
+      }
+      // Legacy marker: plain ISO timestamp of the consolidation moment.
+      return { at: raw || null, upto: Date.parse(raw) };
+    } catch {
+      return { at: null, upto: undefined };
+    }
+  };
+
+  const entryMeta = async (file: string): Promise<{ createdMs: number; project: string }> => {
+    const cached = metaCache.get(file);
+    if (cached) return cached;
+    const entry = await readEntryFile(path.join(journalDir, file));
+    const meta = { createdMs: entry.created.getTime(), project: entry.project };
+    metaCache.set(file, meta);
+    return meta;
+  };
+
+  const CAPTURE_HASH_CAP = 500;
+  const captureStatePath = path.join(journalDir, ".capture-state.json");
+  let captureHashes: string[] | undefined;
+  const loadCaptureHashes = async (): Promise<string[]> => {
+    if (captureHashes) return captureHashes;
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(captureStatePath, "utf-8"));
+      const stored = (parsed as { hashes?: unknown } | null)?.hashes;
+      captureHashes = Array.isArray(stored)
+        ? stored.filter((hash): hash is string => typeof hash === "string")
+        : [];
+    } catch {
+      captureHashes = [];
+    }
+    return captureHashes;
+  };
 
   return {
     async write(entry) {
@@ -432,57 +521,79 @@ export function createJournalStore(configDir?: string): JournalStore {
       return readEntryFile(filePath);
     },
 
-    async consolidationStatus() {
-      const markerPath = path.join(journalDir, ".consolidation-marker");
-      let markerUpToMs: number | undefined;
-      let lastConsolidatedAt: string | null = null;
-      try {
-        const raw = (await fs.readFile(markerPath, "utf-8")).trim();
-        if (raw.startsWith("{")) {
-          const parsed = JSON.parse(raw) as { at?: string; upto?: number };
-          lastConsolidatedAt = parsed.at ?? null;
-          markerUpToMs = typeof parsed.upto === "number" ? parsed.upto : 0;
-        } else {
-          // Legacy marker: plain ISO timestamp of the consolidation moment.
-          lastConsolidatedAt = raw || null;
-          markerUpToMs = Date.parse(raw);
-        }
-      } catch {
-        markerUpToMs = undefined;
-      }
+    async consolidationStatus(project) {
+      const markers = await readProjectMarkers();
+      const legacy = await readLegacyMarker();
+      const markerUpToMs = project ? (markers[project]?.upto ?? legacy.upto) : legacy.upto;
+      const lastConsolidatedAt = project ? (markers[project]?.at ?? legacy.at) : legacy.at;
       let files: string[] = [];
       try {
         files = (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"));
       } catch {
         files = [];
       }
+      const alive = new Set(files);
+      for (const key of metaCache.keys()) if (!alive.has(key)) metaCache.delete(key);
       if (markerUpToMs === undefined || Number.isNaN(markerUpToMs)) {
-        return { pending: files.length, lastConsolidatedAt: null };
+        // No marker at all: legacy counts filenames; a project needs
+        // frontmatter to know which entries belong to it (read once, cached).
+        if (!project) return { pending: files.length, lastConsolidatedAt: null };
       }
       // Compare entry IDs (not file mtimes): filesystem mtime granularity can
-      // tie an entry with the marker written right before it.
+      // tie an entry with the marker written right before it. Frontmatter is
+      // read only for files above the marker; metaCache makes it O(new).
       let pending = 0;
       for (const file of files) {
         const createdMs = entryCreatedMs(file);
-        if (createdMs !== undefined && createdMs > markerUpToMs) pending++;
+        if (createdMs === undefined) continue;
+        if (markerUpToMs !== undefined && !Number.isNaN(markerUpToMs) && createdMs <= markerUpToMs) {
+          continue;
+        }
+        let meta;
+        try {
+          meta = await entryMeta(file);
+        } catch {
+          continue;
+        }
+        if (!project || meta.project === project) pending++;
       }
       return { pending, lastConsolidatedAt };
     },
 
-    async markConsolidated() {
+    async markConsolidated(project) {
       await fs.mkdir(journalDir, { recursive: true });
-      const markerPath = path.join(journalDir, ".consolidation-marker");
-      let upto = 0;
+      let files: string[] = [];
       try {
-        for (const file of (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"))) {
-          const createdMs = entryCreatedMs(file);
-          if (createdMs !== undefined && createdMs > upto) upto = createdMs;
-        }
+        files = (await fs.readdir(journalDir)).filter((name) => name.endsWith(".md"));
       } catch {
         // No entries yet: upto stays 0 and every future entry is pending.
       }
-      const marker = JSON.stringify({ at: new Date().toISOString(), upto });
-      await atomicWriteFile(markerPath, `${marker}\n`);
+      if (!project) {
+        // Legacy global marker, kept for compatibility with older callers.
+        let upto = 0;
+        for (const file of files) {
+          const createdMs = entryCreatedMs(file);
+          if (createdMs !== undefined && createdMs > upto) upto = createdMs;
+        }
+        await atomicWriteFile(legacyMarkerPath, `${JSON.stringify({ at: new Date().toISOString(), upto })}\n`);
+        return;
+      }
+      const markers = await readProjectMarkers();
+      const legacy = await readLegacyMarker();
+      let upto = markers[project]?.upto ?? legacy.upto ?? 0;
+      for (const file of files) {
+        const createdMs = entryCreatedMs(file);
+        if (createdMs === undefined || createdMs <= upto) continue;
+        let meta;
+        try {
+          meta = await entryMeta(file);
+        } catch {
+          continue;
+        }
+        if (meta.project === project) upto = createdMs;
+      }
+      markers[project] = { at: new Date().toISOString(), upto };
+      await atomicWriteFile(markersPath, `${JSON.stringify(markers, null, 2)}\n`);
     },
 
     async purgeAutoCapture(maxAgeDays) {
@@ -510,6 +621,63 @@ export function createJournalStore(configDir?: string): JournalStore {
         deleted++;
       }
       return deleted;
+    },
+
+    async purgeAutoCaptureThrottled(maxAgeDays, intervalMs = 24 * 60 * 60 * 1000) {
+      const stampPath = path.join(journalDir, ".last-purge");
+      try {
+        const last = Date.parse((await fs.readFile(stampPath, "utf-8")).trim());
+        if (Number.isFinite(last) && Date.now() - last < intervalMs) return undefined;
+      } catch {
+        // No stamp yet: purge now.
+      }
+      const deleted = await this.purgeAutoCapture(maxAgeDays);
+      await atomicWriteFile(stampPath, `${new Date().toISOString()}\n`).catch(() => {});
+      return deleted;
+    },
+
+    async hasCaptureHash(hash) {
+      return (await loadCaptureHashes()).includes(hash);
+    },
+
+    async rememberCaptureHash(hash) {
+      const hashes = await loadCaptureHashes();
+      if (hashes.includes(hash)) return;
+      hashes.push(hash);
+      if (hashes.length > CAPTURE_HASH_CAP) hashes.splice(0, hashes.length - CAPTURE_HASH_CAP);
+      try {
+        await atomicWriteFile(captureStatePath, `${JSON.stringify({ hashes })}\n`);
+      } catch {
+        // Best effort: the in-memory list still dedupes this process.
+      }
+    },
+
+    async recentScoped({ project, sessionId, excludeTags, limit }) {
+      let files: string[];
+      try {
+        files = (await fs.readdir(journalDir, { withFileTypes: true }))
+          .filter((e) => e.isFile() && e.name.endsWith(".md"))
+          .map((e) => e.name)
+          .sort()
+          .reverse();
+      } catch {
+        return [];
+      }
+      const excluded = new Set((excludeTags ?? []).map((tag) => tag.toLowerCase()));
+      const recent: JournalEntry[] = [];
+      for (const file of files) {
+        if (recent.length >= limit) break;
+        let entry: JournalEntry;
+        try {
+          entry = await readEntryFile(path.join(journalDir, file));
+        } catch {
+          continue;
+        }
+        if (excluded.size > 0 && entry.tags.some((tag) => excluded.has(tag.toLowerCase()))) continue;
+        if (entry.project !== project && entry.sessionId !== sessionId) continue;
+        recent.push(entry);
+      }
+      return recent;
     },
 
     async search(query) {
@@ -598,6 +766,36 @@ export function createJournalStore(configDir?: string): JournalStore {
           return undefined;
         }
       };
+
+      // Fast path (digest / plain listing): no text, project, tags or session
+      // filter. Entry ids sort chronologically, so only the newest
+      // offset+limit files are read and the rest is counted by filename.
+      // allTags then covers that window only (the slow path still collects
+      // tags across every entry).
+      if (!query.text && !query.project && !query.session && !(query.tags && query.tags.length > 0)) {
+        const sinceMs = sinceDate?.getTime();
+        const untilMs = untilDate?.getTime();
+        const eligible = sinceMs === undefined && untilMs === undefined
+          ? files
+          : files.filter((file) => {
+              const createdMs = entryCreatedMs(file);
+              if (createdMs === undefined) return false;
+              if (sinceMs !== undefined && createdMs < sinceMs) return false;
+              if (untilMs !== undefined && createdMs > untilMs) return false;
+              return true;
+            });
+        const window = eligible.slice(offset, offset + limit);
+        const fastTags = new Set<string>();
+        const fastEntries: JournalEntry[] = [];
+        for (const file of window) {
+          const loaded = await loadEntry(file);
+          if (!loaded) continue;
+          fastEntries.push(loaded.entry);
+          for (const tag of loaded.entry.tags) fastTags.add(tag);
+        }
+        return { entries: fastEntries, total: eligible.length, allTags: Array.from(fastTags).sort() };
+      }
+
       const loadedEntries: Awaited<ReturnType<typeof loadEntry>>[] = [];
       for (let start = 0; start < files.length; start += JOURNAL_LOAD_CONCURRENCY) {
         loadedEntries.push(...await Promise.all(
@@ -617,6 +815,7 @@ export function createJournalStore(configDir?: string): JournalStore {
           if (!loaded) continue;
           const candidate = loaded.entry;
           if (query.project && candidate.project !== query.project) continue;
+          if (query.session && candidate.sessionId !== query.session) continue;
           if (query.tags && query.tags.length > 0) {
             const entryTagNames = candidate.tags.map((t) => t.toLowerCase());
             if (!query.tags.every((t) => entryTagNames.includes(t.toLowerCase()))) continue;
@@ -645,6 +844,9 @@ export function createJournalStore(configDir?: string): JournalStore {
 
         // Apply metadata filters (AND logic)
         if (query.project && entry.project !== query.project) {
+          continue;
+        }
+        if (query.session && entry.sessionId !== query.session) {
           continue;
         }
         if (query.tags && query.tags.length > 0) {

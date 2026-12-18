@@ -3,8 +3,9 @@ import type { ToolContext } from "@opencode/plugin/promise/tool";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
+import { createJournalStore } from "./journal";
 import { createMemoryStore } from "./memory";
-import { MemoryArchive, MemoryDoctor, MemoryGet, MemoryList, MemoryOversized, MemoryReplace, MemorySearch } from "./tools";
+import { JournalSearch, MemoryArchive, MemoryDoctor, MemoryGet, MemoryList, MemoryOversized, MemoryReplace, MemorySearch, MemorySet } from "./tools";
 
 const context = {} as ToolContext;
 const directories: string[] = [];
@@ -158,5 +159,41 @@ describe("memory tools", () => {
     expect(result.content).toContain("Report-only, nothing written");
     // Report-only: blocks untouched.
     expect((await store.getBlock("project", "alpha")).value).toBe(sharedLine);
+  });
+
+  test("journal_search shows project, session and date per hit", async () => {
+    const directory = await fs.mkdtemp(path.join("/tmp/", "journal-tools-"));
+    directories.push(directory);
+    const journalDir = path.join(directory, "journal");
+    await fs.mkdir(journalDir);
+    const doc = (title: string, project: string, session: string, created: string) =>
+      `---\ntitle: ${JSON.stringify(title)}\nproject: ${JSON.stringify(project)}\nsession_id: ${session}\ncreated: ${created}\ntags: ["projeto"]\n---\n\nbody\n`;
+    await fs.writeFile(
+      path.join(journalDir, "20261218-120000-000.md"),
+      doc("first hit", "/proj/alpha", "ses-abcdef123", "2026-12-18T12:00:00.000Z"),
+    );
+    await fs.writeFile(
+      path.join(journalDir, "20261218-120000-001.md"),
+      doc("second hit", "/proj/beta", "ses-999999", "2026-12-18T12:00:01.000Z"),
+    );
+
+    const result = await JournalSearch(createJournalStore(directory)).execute({}, context);
+    expect(result.content).toContain("from=alpha session=ses-abcd");
+    expect(result.content).toContain("from=beta session=ses-9999");
+    expect(result.content).toContain("2026-12-18");
+  });
+
+  test("memory_set and memory_replace flag the stale injected copy", async () => {
+    const store = await setup();
+    const setResult = await MemorySet(store, { disableGlobal: true }).execute(
+      { label: "project", value: "alpha" },
+      context,
+    );
+    expect(setResult.content).toContain("memory_get reads the fresh value");
+    const replaceResult = await MemoryReplace(store, { disableGlobal: true }).execute(
+      { label: "project", oldText: "alpha", newText: "beta" },
+      context,
+    );
+    expect(replaceResult.content).toContain("memory_get reads the fresh value");
   });
 });

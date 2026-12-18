@@ -187,4 +187,24 @@ describe("store", () => {
     expect((await store.listBlocks("project")).map((b) => b.label)).not.toContain("project");
     await expect(store.getBlock("project", "project")).rejects.toThrow("Memory block not found");
   });
+
+  test("rewrites preserve unknown frontmatter keys", async () => {
+    const dir = await mkTmpDir();
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.ensureSeed();
+    await store.setBlock("project", "project", "hello world");
+    const block = await store.getBlock("project", "project");
+    const raw = await fs.readFile(block.filePath, "utf-8");
+    await fs.writeFile(block.filePath, raw.replace("---\n", "---\nowner: x\n"), "utf-8");
+
+    await store.replaceInBlock("project", "project", "hello", "goodbye");
+    let after = await fs.readFile(block.filePath, "utf-8");
+    expect(after).toContain("owner: x");
+    expect(after).toContain("goodbye world");
+
+    await store.setBlock("project", "project", "new value");
+    after = await fs.readFile(block.filePath, "utf-8");
+    expect(after).toContain("owner: x");
+    expect(after).toContain("new value");
+  });
 });

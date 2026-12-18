@@ -17,6 +17,9 @@ export type MemoryBlock = {
   limit: number;
   readOnly: boolean;
   inject: boolean;
+  // Frontmatter keys we do not own (e.g. Vault metadata): preserved verbatim
+  // on rewrite so a memory_set/replace never silently drops them.
+  extraFrontmatter?: Record<string, unknown>;
   value: string;
   filePath: string;
   lastModified: Date;
@@ -59,6 +62,11 @@ async function readBlockFile(
   ]);
   const { frontmatterText, body } = splitFrontmatter(raw);
   const fm = parseFrontmatter(frontmatterText);
+  const knownKeys = new Set(["label", "description", "limit", "read_only", "inject"]);
+  const extraFrontmatter: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(fm)) {
+    if (!knownKeys.has(key)) extraFrontmatter[key] = entry;
+  }
 
   const label = (fm.label ?? path.basename(filePath, path.extname(filePath))).trim();
   const description = (fm.description && fm.description.trim().length > 0
@@ -75,6 +83,7 @@ async function readBlockFile(
     limit,
     readOnly,
     inject,
+    extraFrontmatter,
     value: body.trim(),
     filePath,
     lastModified: stats.mtime,
@@ -83,9 +92,13 @@ async function readBlockFile(
 
 async function writeBlockFile(
   filePath: string,
-  block: Pick<MemoryBlock, "label" | "description" | "limit" | "readOnly" | "inject" | "value">,
+  block: Pick<MemoryBlock, "label" | "description" | "limit" | "readOnly" | "inject" | "value"> & {
+    extraFrontmatter?: Record<string, unknown>;
+  },
 ): Promise<void> {
   const frontmatter: Record<string, unknown> = {
+    // Unknown keys first: the keys below are the plugin's own and always win.
+    ...(block.extraFrontmatter ?? {}),
     label: block.label,
     description: block.description,
     limit: block.limit,
@@ -375,6 +388,7 @@ export function createMemoryStore(
           limit,
           readOnly: existing?.readOnly ?? false,
           inject: opts?.inject ?? existing?.inject ?? true,
+          extraFrontmatter: existing?.extraFrontmatter,
           value,
         });
 
@@ -436,6 +450,7 @@ export function createMemoryStore(
           limit,
           readOnly: block.readOnly,
           inject: opts?.inject ?? block.inject,
+          extraFrontmatter: block.extraFrontmatter,
           value: next,
         });
 
