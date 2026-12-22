@@ -742,6 +742,20 @@ describe("journal store", () => {
     expect((await store.consolidationStatus()).pending).toBe(1);
   });
 
+  test("auto-captured entries do not count as pending consolidation", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    await store.write({ title: "Real decision", body: "durable" });
+    expect((await store.consolidationStatus()).pending).toBe(1);
+    await store.write({ title: "Captured turn", body: "raw transcript", tags: ["auto-capture"] });
+    expect((await store.consolidationStatus()).pending).toBe(1);
+    await store.markConsolidated();
+    await store.write({ title: "Another captured turn", body: "raw", tags: ["auto-capture"] });
+    expect((await store.consolidationStatus()).pending).toBe(0);
+    await store.write({ title: "Another decision", body: "durable" });
+    expect((await store.consolidationStatus()).pending).toBe(1);
+  });
+
   test("text search folds accents", async () => {
     tmpDir = await mkTmpDir();
     const store = createJournalStore(tmpDir);

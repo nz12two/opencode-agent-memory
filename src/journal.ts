@@ -387,7 +387,7 @@ export function createJournalStore(configDir?: string): JournalStore {
 
   const markersPath = path.join(journalDir, ".consolidation-markers.json");
   const legacyMarkerPath = path.join(journalDir, ".consolidation-marker");
-  const metaCache = new Map<string, { createdMs: number; project: string }>();
+  const metaCache = new Map<string, { createdMs: number; project: string; tags: string[] }>();
 
   const readProjectMarkers = async (): Promise<Record<string, { at?: string; upto?: number }>> => {
     try {
@@ -413,11 +413,11 @@ export function createJournalStore(configDir?: string): JournalStore {
     }
   };
 
-  const entryMeta = async (file: string): Promise<{ createdMs: number; project: string }> => {
+  const entryMeta = async (file: string): Promise<{ createdMs: number; project: string; tags: string[] }> => {
     const cached = metaCache.get(file);
     if (cached) return cached;
     const entry = await readEntryFile(path.join(journalDir, file));
-    const meta = { createdMs: entry.created.getTime(), project: entry.project };
+    const meta = { createdMs: entry.created.getTime(), project: entry.project, tags: entry.tags };
     metaCache.set(file, meta);
     return meta;
   };
@@ -534,11 +534,9 @@ export function createJournalStore(configDir?: string): JournalStore {
       }
       const alive = new Set(files);
       for (const key of metaCache.keys()) if (!alive.has(key)) metaCache.delete(key);
-      if (markerUpToMs === undefined || Number.isNaN(markerUpToMs)) {
-        // No marker at all: legacy counts filenames; a project needs
-        // frontmatter to know which entries belong to it (read once, cached).
-        if (!project) return { pending: files.length, lastConsolidatedAt: null };
-      }
+      // No shortcut when there is no marker: legacies used to count filenames,
+      // but excluding auto-capture needs frontmatter, so every file is read
+      // once (metaCache) instead of trusting the count.
       // Compare entry IDs (not file mtimes): filesystem mtime granularity can
       // tie an entry with the marker written right before it. Frontmatter is
       // read only for files above the marker; metaCache makes it O(new).
@@ -555,6 +553,10 @@ export function createJournalStore(configDir?: string): JournalStore {
         } catch {
           continue;
         }
+        // Auto-captured turns are raw transcript, not decisions: counting them
+        // kept the dreaming marker firing forever (75/75 pending were
+        // auto-capture on 2026-12-22) with nothing durable to consolidate.
+        if (meta.tags.includes("auto-capture")) continue;
         if (!project || meta.project === project) pending++;
       }
       return { pending, lastConsolidatedAt };
