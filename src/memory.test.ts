@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { createMemoryStore } from "./memory";
+import { createMemoryStore, resolveProjectRoot } from "./memory";
 
 async function mkTmpDir(): Promise<string> {
   const root = await fs.mkdtemp(path.join("/tmp/", "opencode-memory-"));
@@ -40,6 +40,36 @@ describe("store", () => {
     await store.setBlock("project", "project", "hello");
     const b = await store.getBlock("project", "project");
     expect(b.value).toBe("hello");
+  });
+
+  test("resolveProjectRoot uses the nearest ancestor that owns a memory dir", async () => {
+    const project = path.join(home, "proj");
+    const nested = path.join(project, "src", "deep");
+    await fs.mkdir(path.join(project, ".opencode", "memory"), { recursive: true });
+    await fs.mkdir(nested, { recursive: true });
+    expect(await resolveProjectRoot(nested)).toBe(project);
+    expect(await resolveProjectRoot(project)).toBe(project);
+
+    const lonely = path.join(home, "lonely");
+    await fs.mkdir(lonely, { recursive: true });
+    expect(await resolveProjectRoot(lonely)).toBe(lonely);
+  });
+
+  test("setBlock with ifMtime refuses a stale write", async () => {
+    const store = createMemoryStore(dir);
+    await store.setBlock("project", "cas", "first");
+    const seen = await store.getBlock("project", "cas");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await store.setBlock("project", "cas", "second");
+
+    await expect(
+      store.setBlock("project", "cas", "third", { ifMtime: seen.lastModified.getTime() }),
+    ).rejects.toThrow(/changed since it was read/);
+    expect((await store.getBlock("project", "cas")).value).toBe("second");
+
+    const fresh = await store.getBlock("project", "cas");
+    await store.setBlock("project", "cas", "fourth", { ifMtime: fresh.lastModified.getTime() });
+    expect((await store.getBlock("project", "cas")).value).toBe("fourth");
   });
 
   test("project-only seeding never creates global memory", async () => {

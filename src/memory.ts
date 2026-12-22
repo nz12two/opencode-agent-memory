@@ -153,7 +153,7 @@ export type MemoryStore = {
     scope: MemoryScope,
     label: string,
     value: string,
-    opts?: { description?: string; limit?: number; inject?: boolean },
+    opts?: { description?: string; limit?: number; inject?: boolean; ifMtime?: number },
   ): Promise<MemoryWriteResult>;
   replaceInBlock(
     scope: MemoryScope,
@@ -192,6 +192,24 @@ async function exists(filePath: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+// Project scope is the nearest ancestor that owns a `.opencode/memory`
+// directory, so a session started inside a project shares that project's
+// blocks and journal key instead of the home directory's. Falls back to the
+// starting directory when no ancestor has one.
+export async function resolveProjectRoot(start: string): Promise<string> {
+  // Keeps the caller's path spelling when nothing matches: journal entries are
+  // keyed by this string, so normalizing would orphan the existing history.
+  let dir = start;
+  for (;;) {
+    const parent = path.dirname(dir);
+    // Never treat a filesystem root as a project: a stray `.opencode/memory`
+    // at the drive root would swallow every directory on that drive.
+    if (parent === dir) return start;
+    if (await exists(path.join(dir, ".opencode", "memory"))) return dir;
+    dir = parent;
   }
 }
 
@@ -377,6 +395,18 @@ export function createMemoryStore(
 
         if (existing?.readOnly) {
           throw new Error(`Memory block is read-only: ${scope}:${safeLabel}`);
+        }
+
+        // Compare-and-swap: two sessions writing the same block used to be
+        // last-write-wins and silently drop the other's edit. Callers that
+        // read first can pass the mtime they saw and get a conflict instead.
+        if (opts?.ifMtime !== undefined) {
+          const current = existing?.lastModified.getTime();
+          if (current !== opts.ifMtime) {
+            throw new Error(
+              `Memory block changed since it was read: ${scope}:${safeLabel} is at ${current ?? "absent"}; read it again and retry.`,
+            );
+          }
         }
 
         const description = (opts?.description ?? existing?.description ?? "").trim();

@@ -3,11 +3,18 @@
 ## 0.5.1 - fork by nz12two
 
 - Consolidation markers ignore `auto-capture` entries: raw captured turns no longer
-  keep the dreaming marker firing forever (measured 2026-12-22: 75 of 75 pending
-  entries were auto-capture, so marking consolidated buried nothing durable).
+  keep the dreaming marker pending forever.
 - With no marker yet, every entry's frontmatter is read once instead of trusting the
   filename count, so the auto-capture filter applies there too.
-- 120 tests passing, typecheck clean.
+- `journal_search` hides `auto-capture` entries by default; `includeAutoCapture: true`
+  shows them.
+- Journal metadata is cached on disk, so the session-start digest does not re-read
+  every entry's frontmatter in each new process.
+- `memory_set` accepts an optional `ifMtime` guard (from `memory_get`) and refuses the
+  write when the block changed since it was read.
+- Project scope resolves to the nearest ancestor owning `.opencode/memory`, so a
+  session started inside a project shares that project's blocks and journal key.
+- 125 tests passing, typecheck clean.
 
 ## 0.4.1 - fork by nz12two (based on upstream 0.3.1)
 

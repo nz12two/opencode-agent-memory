@@ -99,6 +99,12 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         description: { type: "string" },
         limit: { type: "integer", minimum: 1 },
         inject: { type: "boolean" },
+        ifMtime: {
+          type: "integer",
+          description:
+            "Compare-and-swap guard: the block's modification time (epoch ms) from memory_get. " +
+            "The write fails if the block changed since then, instead of silently overwriting another session's edit.",
+        },
       },
       required: ["label", "value"],
       additionalProperties: false,
@@ -111,6 +117,7 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         description?: string;
         limit?: number;
         inject?: boolean;
+        ifMtime?: number;
       };
       // Default to "project" for mutations (safer default)
       const scope = (args.scope ?? "project") as MemoryScope;
@@ -118,6 +125,7 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         description: args.description,
         limit: args.limit,
         inject: args.inject,
+        ifMtime: args.ifMtime,
       });
       return formatWriteResult("Updated", result);
     },
@@ -630,6 +638,11 @@ export function JournalSearch(store: JournalStore): ToolInfo {
         until: { type: "string" },
         limit: { type: "integer", minimum: 1 },
         offset: { type: "integer", minimum: 0 },
+        includeAutoCapture: {
+          type: "boolean",
+          description:
+            "Include auto-captured turns (raw transcript written automatically). Hidden by default to keep results readable.",
+        },
       },
       additionalProperties: false,
     },
@@ -643,6 +656,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
         until?: string;
         limit?: number;
         offset?: number;
+        includeAutoCapture?: boolean;
       };
       const tags = args.tags
         ? args.tags
@@ -656,6 +670,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
         project: args.project,
         session: args.session,
         tags,
+        excludeTags: args.includeAutoCapture ? undefined : ["auto-capture"],
         since: args.since,
         until: args.until,
         limit: args.limit,

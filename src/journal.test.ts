@@ -742,6 +742,59 @@ describe("journal store", () => {
     expect((await store.consolidationStatus()).pending).toBe(1);
   });
 
+  test("search excludes tags and keeps totals consistent", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    await store.write({ title: "Real", body: "alpha" });
+    await store.write({ title: "Turn", body: "alpha", tags: ["auto-capture"] });
+
+    const hidden = await store.search({ excludeTags: ["auto-capture"] });
+    expect(hidden.total).toBe(1);
+    expect(hidden.entries.map((entry) => entry.title)).toEqual(["Real"]);
+
+    const hiddenWithText = await store.search({ text: "alpha", excludeTags: ["auto-capture"] });
+    expect(hiddenWithText.total).toBe(1);
+
+    expect((await store.search({})).total).toBe(2);
+  });
+
+  test("entry metadata cache persists across store instances", async () => {
+    tmpDir = await mkTmpDir();
+    const first = createJournalStore(tmpDir);
+    await first.write({ title: "A", body: "a" });
+    expect((await first.consolidationStatus()).pending).toBe(1);
+
+    const realReadFile = fs.readFile;
+    const reads: string[] = [];
+    const readFile = spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+      reads.push(String(args[0]));
+      return await (realReadFile as (...values: unknown[]) => Promise<unknown>)(...args);
+    }) as typeof fs.readFile);
+    try {
+      const second = createJournalStore(tmpDir);
+      expect((await second.consolidationStatus()).pending).toBe(1);
+    } finally {
+      readFile.mockRestore();
+    }
+    expect(reads.filter((file) => file.endsWith(".md"))).toHaveLength(0);
+  });
+
+  test("marking one project consolidated ignores another project's newer entries", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    await store.write({ title: "A", body: "a", project: "/proj/a" });
+    await new Promise((r) => setTimeout(r, 5));
+    await store.write({ title: "B", body: "b", project: "/proj/b" });
+    await store.markConsolidated("/proj/a");
+
+    const markers = JSON.parse(
+      await fs.readFile(path.join(tmpDir, "journal", ".consolidation-markers.json"), "utf-8"),
+    ) as Record<string, { upto: number }>;
+    const [b] = (await store.search({ project: "/proj/b" })).entries;
+    expect(markers["/proj/a"]!.upto).toBeLessThan(b!.created.getTime());
+    expect((await store.consolidationStatus("/proj/b")).pending).toBe(1);
+  });
+
   test("auto-captured entries do not count as pending consolidation", async () => {
     tmpDir = await mkTmpDir();
     const store = createJournalStore(tmpDir);

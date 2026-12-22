@@ -93,7 +93,17 @@ below — that block is written to be copied verbatim.
   only consolidates when the journal says there's pending material worth promoting.
 - **`memory_archive`** — retire a block without deleting history.
 - **`memory_doctor`** — health check for your blocks (oversized, missing descriptions, bad frontmatter).
-- **Keyed locks** — concurrent writes to the same block/journal file are serialized.
+- **Keyed locks** - concurrent writes to the same block/journal file are serialized.
+- **Project scope follows the nearest `.opencode/memory` ancestor** - a session started inside a
+  project subtree shares that project's blocks and journal key instead of the working directory's.
+- **Persisted journal metadata cache** - the session-start digest no longer re-reads every entry's
+  frontmatter in each new process.
+- **`journal_search` hides auto-captured turns by default** - pass `includeAutoCapture: true` to
+  see raw transcript entries.
+- **Consolidation ignores auto-capture** - raw captured turns never keep the dreaming marker
+  pending forever.
+- **Optimistic write guard** - `memory_set` accepts `ifMtime` (taken from `memory_get`) and refuses
+  to overwrite a block that changed since it was read, instead of losing the other session's edit.
 - **Opt-in journal auto-capture with redaction and expiry** — `journal.auto_capture` (default
   `false`) stores a short summary of each completed turn (user/assistant text, no tool output)
   with the `auto-capture` tag; known token/secret shapes are redacted before writing; entries
