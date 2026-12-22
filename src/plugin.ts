@@ -11,7 +11,7 @@ import {
   createJournalStore,
   loadConfig,
 } from "./journal";
-import { createMemoryStore } from "./memory";
+import { createMemoryStore, resolveProjectRoot } from "./memory";
 import { renderMemoryBlocks } from "./prompt";
 import { redactSecrets } from "./redact";
 import { createSnapshotStore } from "./snapshot";
@@ -34,7 +34,7 @@ import type { JournalContext } from "./tools";
 const MemoryPlugin = Plugin.define({
   id: "opencode-agent-memory",
   async setup(ctx) {
-    const directory = ctx.location.directory;
+    const directory = await resolveProjectRoot(ctx.location.directory);
     const config = await loadConfig(undefined, (message) => {
       console.warn(`[opencode-agent-memory] ${message}`);
     });

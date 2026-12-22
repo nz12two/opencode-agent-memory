@@ -370,6 +370,7 @@ export type JournalStore = {
     project?: string;
     session?: string;
     tags?: string[];
+    excludeTags?: string[];
     since?: string;
     until?: string;
     limit?: number;
@@ -388,6 +389,47 @@ export function createJournalStore(configDir?: string): JournalStore {
   const markersPath = path.join(journalDir, ".consolidation-markers.json");
   const legacyMarkerPath = path.join(journalDir, ".consolidation-marker");
   const metaCache = new Map<string, { createdMs: number; project: string; tags: string[] }>();
+  const metaCachePath = path.join(journalDir, ".meta-cache.json");
+  let metaCacheLoaded = false;
+  let metaCacheDirty = false;
+
+  // Entries are append-only and immutable, so the file name is a safe cache
+  // key. Persisting the metadata keeps the session-start digest from
+  // re-reading every entry's frontmatter in each new process.
+  const loadMetaCache = async (): Promise<void> => {
+    if (metaCacheLoaded) return;
+    metaCacheLoaded = true;
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(metaCachePath, "utf-8"));
+      const entries = (parsed as { entries?: Record<string, unknown> } | null)?.entries;
+      if (!entries || typeof entries !== "object") return;
+      for (const [file, raw] of Object.entries(entries)) {
+        const meta = raw as { createdMs?: unknown; project?: unknown; tags?: unknown };
+        if (typeof meta.createdMs !== "number" || !Array.isArray(meta.tags)) continue;
+        metaCache.set(file, {
+          createdMs: meta.createdMs,
+          project: typeof meta.project === "string" ? meta.project : "",
+          tags: meta.tags.filter((tag): tag is string => typeof tag === "string"),
+        });
+      }
+    } catch {
+      // No cache yet, or unreadable: it is rebuilt from the entries.
+    }
+  };
+
+  const flushMetaCache = async (): Promise<void> => {
+    if (!metaCacheDirty) return;
+    metaCacheDirty = false;
+    try {
+      await fs.mkdir(journalDir, { recursive: true });
+      await atomicWriteFile(
+        metaCachePath,
+        JSON.stringify({ version: 1, entries: Object.fromEntries(metaCache) }),
+      );
+    } catch {
+      // Best effort: a lost cache only costs a rebuild.
+    }
+  };
 
   const readProjectMarkers = async (): Promise<Record<string, { at?: string; upto?: number }>> => {
     try {
@@ -414,11 +456,13 @@ export function createJournalStore(configDir?: string): JournalStore {
   };
 
   const entryMeta = async (file: string): Promise<{ createdMs: number; project: string; tags: string[] }> => {
+    await loadMetaCache();
     const cached = metaCache.get(file);
     if (cached) return cached;
     const entry = await readEntryFile(path.join(journalDir, file));
     const meta = { createdMs: entry.created.getTime(), project: entry.project, tags: entry.tags };
     metaCache.set(file, meta);
+    metaCacheDirty = true;
     return meta;
   };
 
@@ -533,7 +577,12 @@ export function createJournalStore(configDir?: string): JournalStore {
         files = [];
       }
       const alive = new Set(files);
-      for (const key of metaCache.keys()) if (!alive.has(key)) metaCache.delete(key);
+      for (const key of metaCache.keys()) {
+        if (!alive.has(key)) {
+          metaCache.delete(key);
+          metaCacheDirty = true;
+        }
+      }
       // No shortcut when there is no marker: legacies used to count filenames,
       // but excluding auto-capture needs frontmatter, so every file is read
       // once (metaCache) instead of trusting the count.
@@ -554,11 +603,11 @@ export function createJournalStore(configDir?: string): JournalStore {
           continue;
         }
         // Auto-captured turns are raw transcript, not decisions: counting them
-        // kept the dreaming marker firing forever (75/75 pending were
-        // auto-capture on 2026-12-22) with nothing durable to consolidate.
+        // keeps the dreaming marker firing with nothing durable to consolidate.
         if (meta.tags.includes("auto-capture")) continue;
         if (!project || meta.project === project) pending++;
       }
+      await flushMetaCache();
       return { pending, lastConsolidatedAt };
     },
 
@@ -679,6 +728,7 @@ export function createJournalStore(configDir?: string): JournalStore {
         if (entry.project !== project && entry.sessionId !== sessionId) continue;
         recent.push(entry);
       }
+      await flushMetaCache();
       return recent;
     },
 
@@ -769,6 +819,17 @@ export function createJournalStore(configDir?: string): JournalStore {
         }
       };
 
+      const excludedTags = new Set((query.excludeTags ?? []).map((tag) => tag.toLowerCase()));
+      const isExcluded = async (file: string): Promise<boolean> => {
+        if (excludedTags.size === 0) return false;
+        try {
+          const meta = await entryMeta(file);
+          return meta.tags.some((tag) => excludedTags.has(tag.toLowerCase()));
+        } catch {
+          return false; // invalid entries are warned by loadEntry
+        }
+      };
+
       // Fast path (digest / plain listing): no text, project, tags or session
       // filter. Entry ids sort chronologically, so only the newest
       // offset+limit files are read and the rest is counted by filename.
@@ -777,7 +838,7 @@ export function createJournalStore(configDir?: string): JournalStore {
       if (!query.text && !query.project && !query.session && !(query.tags && query.tags.length > 0)) {
         const sinceMs = sinceDate?.getTime();
         const untilMs = untilDate?.getTime();
-        const eligible = sinceMs === undefined && untilMs === undefined
+        let eligible = sinceMs === undefined && untilMs === undefined
           ? files
           : files.filter((file) => {
               const createdMs = entryCreatedMs(file);
@@ -786,6 +847,19 @@ export function createJournalStore(configDir?: string): JournalStore {
               if (untilMs !== undefined && createdMs > untilMs) return false;
               return true;
             });
+        // Excluded tags need frontmatter; the persisted meta cache keeps this
+        // from re-reading every file per session.
+        if (excludedTags.size > 0) {
+          const kept: string[] = [];
+          for (let start = 0; start < eligible.length; start += JOURNAL_LOAD_CONCURRENCY) {
+            const chunk = eligible.slice(start, start + JOURNAL_LOAD_CONCURRENCY);
+            const flags = await Promise.all(chunk.map(isExcluded));
+            chunk.forEach((file, index) => {
+              if (!flags[index]) kept.push(file);
+            });
+          }
+          eligible = kept;
+        }
         const window = eligible.slice(offset, offset + limit);
         const fastTags = new Set<string>();
         const fastEntries: JournalEntry[] = [];
@@ -795,6 +869,7 @@ export function createJournalStore(configDir?: string): JournalStore {
           fastEntries.push(loaded.entry);
           for (const tag of loaded.entry.tags) fastTags.add(tag);
         }
+        await flushMetaCache();
         return { entries: fastEntries, total: eligible.length, allTags: Array.from(fastTags).sort() };
       }
 
@@ -822,6 +897,7 @@ export function createJournalStore(configDir?: string): JournalStore {
             const entryTagNames = candidate.tags.map((t) => t.toLowerCase());
             if (!query.tags.every((t) => entryTagNames.includes(t.toLowerCase()))) continue;
           }
+          if (excludedTags.size > 0 && candidate.tags.some((t) => excludedTags.has(t.toLowerCase()))) continue;
           if (sinceDate && candidate.created < sinceDate) continue;
           if (untilDate && candidate.created > untilDate) continue;
           const tokens = tokenizeForSearch(`${candidate.title}\n${candidate.title}\n${candidate.body}`);
@@ -858,6 +934,7 @@ export function createJournalStore(configDir?: string): JournalStore {
           );
           if (!allTagsMatch) continue;
         }
+        if (excludedTags.size > 0 && entry.tags.some((t) => excludedTags.has(t.toLowerCase()))) continue;
         if (sinceDate && entry.created < sinceDate) continue;
         if (untilDate && entry.created > untilDate) continue;
 
@@ -956,6 +1033,7 @@ export function createJournalStore(configDir?: string): JournalStore {
       // Apply offset + limit
       entries = entries.slice(offset, offset + limit);
 
+      await flushMetaCache();
       return {
         entries: entries.map((e) => e.entry),
         total,
