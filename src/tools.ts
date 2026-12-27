@@ -595,6 +595,15 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
         if (block.state === "superseded" && block.inject) {
           findings.push(`LIFECYCLE ${id} is superseded but inject=true (should be false)`);
         }
+        // 0.7.1 decay suggestion (report-only, never auto-archive)
+        if (block.state === "active" && !block.readOnly) {
+          const use = block.useCount ?? 0;
+          const conf = typeof block.confidence === "number" ? block.confidence : 0.5;
+          const decay = Math.min(1, (ageDays / 90) * 0.6 + (use === 0 ? 0.25 : 0) + ((1 - conf) * 0.15));
+          if (ageDays >= 30 && decay >= 0.45 && use === 0) {
+            findings.push(`DECAY_CANDIDATE ${id} age=${ageDays}d use=${use} confidence=${conf} decay=${decay.toFixed(2)} (suggest review/archive; no auto action)`);
+          }
+        }
         if (block.value.length > block.limit) {
           overLimit++;
           findings.push(
