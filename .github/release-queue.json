@@ -18,7 +18,7 @@
   {
     "version": "0.6.1",
     "tag": "v0.6.1",
-    "commit": "",
+    "commit": "941066c",
     "publish_at": "",
     "status": "pending",
     "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação"
