@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- **Context engine (memory_search)**: ranking por overlap de tokens + metadados (scope project/recência/confiança/estado) e budget por `max_chars` (default 4000); saída mantém `scope:label:line`.
+
 ## 0.7.1
 
 - **Memory decay (report-only)**: doctor emite `DECAY_CANDIDATE` para blocos ativos velhos/sem uso/baixa confiança (sugestão de review/archive; nunca auto-archive).

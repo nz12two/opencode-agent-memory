@@ -362,15 +362,16 @@ export function MemorySearch(store: MemoryStore, opts?: MemoryToolOptions): Tool
   return {
     name: "memory_search",
     description:
-      "Search the contents of memory blocks by keyword (case- and accent-insensitive: " +
-      "\"memoria\" matches \"memória\"). Returns matching lines as scope:label:line, so you " +
-      "can jump straight to memory_get. Searches loaded and on-demand blocks alike.",
+      "Search memory blocks by keyword (case/accent-insensitive). " +
+      "Ranks by token overlap + metadata (project/recency/confidence/state) and respects a char budget. " +
+      "Returns scope:label:line so you can jump to memory_get.",
     input: {
       type: "object",
       properties: {
         query: { type: "string", minLength: 1 },
         scope: { type: "string", enum: [...scopeValues] },
         limit: { type: "integer", minimum: 1 },
+        max_chars: { type: "integer", minimum: 200, maximum: 20000, description: "Context budget in chars (default 4000)." },
       },
       required: ["query"],
       additionalProperties: false,
@@ -380,21 +381,35 @@ export function MemorySearch(store: MemoryStore, opts?: MemoryToolOptions): Tool
         query: string;
         scope?: MemoryScope | "all";
         limit?: number;
+        max_chars?: number;
       };
       const needle = foldText(args.query);
+      const qTokens = needle.split(/\s+/).filter((t) => t.length >= 2);
       const limit = args.limit ?? 20;
+      const maxChars = args.max_chars ?? 4000;
       const blocks = await store.listBlocks(args.scope ?? "all");
-      const matches: string[] = [];
+      const scored: Array<{ score: number; text: string }> = [];
       let total = 0;
+      const now = Date.now();
 
       for (const block of blocks) {
+        if (block.state === "archived") continue;
         const lines = block.value.split("\n");
+        const ageDays = Math.max(0, (now - block.lastModified.getTime()) / 86400000);
+        const recency = Math.max(0, 1 - ageDays / 180);
+        const conf = typeof block.confidence === "number" ? block.confidence : 0.5;
+        const scopeBoost = block.scope === "project" ? 0.15 : 0;
+        const stateBoost = block.state === "active" ? 0.1 : 0;
+        const metaBoost = scopeBoost + stateBoost + recency * 0.1 + conf * 0.05;
         for (const [index, line] of lines.entries()) {
-          if (!foldText(line).includes(needle)) continue;
+          const hay = foldText(line);
+          if (!hay.includes(needle) && !qTokens.some((t) => hay.includes(t))) continue;
+          const hitCount = qTokens.length > 0 ? qTokens.filter((t) => hay.includes(t)).length : 1;
+          const overlap = qTokens.length > 0 ? hitCount / qTokens.length : 1;
+          const exact = hay.includes(needle) ? 0.5 : 0;
+          const score = exact + overlap + metaBoost;
           total++;
-          if (matches.length < limit) {
-            matches.push(`${block.scope}:${block.label}:${index + 1}\n  ${line.trim()}`);
-          }
+          scored.push({ score, text: `${block.scope}:${block.label}:${index + 1}\n  ${line.trim()}` });
         }
       }
 
@@ -402,13 +417,22 @@ export function MemorySearch(store: MemoryStore, opts?: MemoryToolOptions): Tool
         return { content: `No matches for "${args.query}" (searched ${blocks.length} blocks).` };
       }
 
-      const rest = total - matches.length;
+      scored.sort((a, b) => b.score - a.score);
+      const picked: string[] = [];
+      let used = 0;
+      for (const m of scored) {
+        if (picked.length >= limit) break;
+        if (used + m.text.length > maxChars && picked.length > 0) break;
+        picked.push(m.text);
+        used += m.text.length;
+      }
+      const rest = total - picked.length;
       return {
         content: [
-          `${total} match(es) for "${args.query}":`,
+          `${total} match(es) for "${args.query}" (ranked, budget=${maxChars} chars):`,
           "",
-          matches.join("\n"),
-          ...(rest > 0 ? ["", `... ${rest} more match(es); raise limit or narrow scope.`] : []),
+          picked.join("\n"),
+          ...(rest > 0 ? ["", `... ${rest} more match(es); raise limit/max_chars or narrow scope.`] : []),
         ].join("\n"),
       };
     },
