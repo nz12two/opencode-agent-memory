@@ -10,7 +10,7 @@
   {
     "version": "0.6.0",
     "tag": "v0.6.0",
-    "commit": "",
+    "commit": "a6cf789",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível"
