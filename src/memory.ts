@@ -210,7 +210,7 @@ type MemoryHistoryEvent = {
   ts: string;
   scope: MemoryScope;
   label: string;
-  op: "set" | "replace" | "archive" | "transition";
+  op: "set" | "replace" | "archive" | "transition" | "rollback";
   fromState?: MemoryBlockState;
   toState?: MemoryBlockState;
   source?: string;
@@ -221,6 +221,9 @@ type MemoryHistoryEvent = {
   afterChars?: number;
   beforeHash?: string;
   afterHash?: string;
+  // Optional snapshots for safe rollback (capped). Omitted when too large.
+  beforeValue?: string;
+  afterValue?: string;
 };
 
 function hashValue(v: string): string {
@@ -229,12 +232,35 @@ function hashValue(v: string): string {
   return (h >>> 0).toString(16);
 }
 
+const HISTORY_MAX_LINES = 300;
+const HISTORY_KEEP_LINES = 200;
+const HISTORY_SNAPSHOT_MAX_CHARS = 12000;
+
+function capSnapshot(v: string | undefined): string | undefined {
+  if (typeof v !== "string") return undefined;
+  if (v.length > HISTORY_SNAPSHOT_MAX_CHARS) return undefined; // too big: keep hashes only
+  return v;
+}
+
 async function appendHistory(dir: string, event: MemoryHistoryEvent): Promise<void> {
   try {
     const hdir = path.join(dir, ".history");
     await fs.mkdir(hdir, { recursive: true });
     const file = path.join(hdir, `${normalizeLabelForPath(event.label)}.jsonl`);
-    await fs.appendFile(file, JSON.stringify(event) + "\n", "utf-8");
+    const safe: MemoryHistoryEvent = {
+      ...event,
+      beforeValue: capSnapshot(event.beforeValue),
+      afterValue: capSnapshot(event.afterValue),
+    };
+    await fs.appendFile(file, JSON.stringify(safe) + "\n", "utf-8");
+    // rotation: keep file bounded (best-effort)
+    try {
+      const raw = await fs.readFile(file, "utf-8");
+      const lines = raw.split("\n").filter((l) => l.trim().length > 0);
+      if (lines.length > HISTORY_MAX_LINES) {
+        await fs.writeFile(file, lines.slice(-HISTORY_KEEP_LINES).join("\n") + "\n", "utf-8");
+      }
+    } catch { /* ignore */ }
   } catch {
     // history is best-effort; never block the main write
   }
@@ -281,6 +307,8 @@ export type MemoryStore = {
   findDuplicateBlocks(scope: MemoryScope | "all", opts?: { threshold?: number }): Promise<DuplicateCandidate[]>;
   getHistory(scope: MemoryScope, label: string, limit?: number): Promise<MemoryHistoryEvent[]>;
   getBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
+  touchBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
+  rollbackBlock(scope: MemoryScope, label: string, steps?: number): Promise<MemoryBlock>;
   setBlock(
     scope: MemoryScope,
     label: string,
@@ -627,7 +655,9 @@ export function createMemoryStore(
 
     async findDuplicateBlocks(scope, opts) {
       const threshold = typeof opts?.threshold === "number" ? opts.threshold : 0.82;
-      const blocks = (await this.listBlocks(scope)).filter((b) => b.state !== "archived");
+      const blocks = (await this.listBlocks(scope)).filter(
+        (b) => b.state !== "archived" && b.state !== "superseded",
+      );
       const out: DuplicateCandidate[] = [];
       for (let i = 0; i < blocks.length; i++) {
         for (let j = i + 1; j < blocks.length; j++) {
@@ -681,6 +711,92 @@ export function createMemoryStore(
         }
       }
       throw new Error(`Memory block not found: ${scope}:${safeLabel}`);
+    },
+
+    async touchBlock(scope, label) {
+      const b = await this.getBlock(scope, label);
+      const last = b.lastUsedAt ? Date.parse(b.lastUsedAt) : 0;
+      const now = Date.now();
+      // Throttle: at most once per hour to avoid write churn.
+      if (last && now - last < 60 * 60 * 1000) return b;
+      const nowIso = new Date(now).toISOString();
+      const next: MemoryBlock = { ...b, useCount: (b.useCount ?? 0) + 1, lastUsedAt: nowIso };
+      try {
+        await writeBlockFile(b.filePath, {
+          label: b.label,
+          description: b.description,
+          limit: b.limit,
+          readOnly: b.readOnly,
+          inject: b.inject,
+          extraFrontmatter: b.extraFrontmatter,
+          value: b.value,
+          state: b.state ?? "active",
+          createdAt: b.createdAt,
+          updatedAt: b.updatedAt, // usage telemetry must not fake content edits
+          source: b.source,
+          confidence: b.confidence,
+          useCount: next.useCount,
+          lastUsedAt: next.lastUsedAt,
+          supersededBy: b.supersededBy,
+          stateReason: b.stateReason,
+        });
+        return next;
+      } catch {
+        return b; // best-effort
+      }
+    },
+
+    async rollbackBlock(scope, label, steps = 1) {
+      assertGlobalAllowed(scope);
+      const safeLabel = validateLabel(label);
+      const dir = scopeDir(projectDirectory, scope);
+      const history = await this.getHistory(scope, safeLabel, 200);
+      const withSnap = history.filter((e) => typeof e.beforeValue === "string");
+      const idx = withSnap.length - Math.max(1, Math.floor(steps));
+      const target = withSnap[idx];
+      if (!target || typeof target.beforeValue !== "string") {
+        throw new Error(`No rollback snapshot available for ${scope}:${safeLabel}`);
+      }
+      const block = await this.getBlock(scope, safeLabel);
+      if (block.readOnly) throw new Error(`Block is read-only: ${scope}:${safeLabel}`);
+      const nowIso = new Date().toISOString();
+      const nextValue = target.beforeValue;
+      const nextState = target.fromState ?? block.state ?? "active";
+      await writeBlockFile(block.filePath, {
+        label: block.label,
+        description: block.description,
+        limit: block.limit,
+        readOnly: block.readOnly,
+        inject: nextState === "active" ? true : block.inject,
+        extraFrontmatter: block.extraFrontmatter,
+        value: nextValue,
+        state: nextState,
+        createdAt: block.createdAt ?? nowIso,
+        updatedAt: nowIso,
+        source: block.source,
+        confidence: block.confidence,
+        useCount: block.useCount ?? 0,
+        lastUsedAt: block.lastUsedAt,
+        supersededBy: nextState === "superseded" ? block.supersededBy : undefined,
+        stateReason: `rollback to ${target.ts}`,
+      });
+      await appendHistory(dir, {
+        ts: nowIso,
+        scope,
+        label: safeLabel,
+        op: "rollback",
+        fromState: block.state,
+        toState: nextState,
+        source: "system",
+        reason: `rollback to ${target.ts} (${target.op})`,
+        beforeChars: block.value.length,
+        afterChars: nextValue.length,
+        beforeHash: hashValue(block.value),
+        afterHash: hashValue(nextValue),
+        beforeValue: block.value,
+        afterValue: nextValue,
+      });
+      return readBlockFile(scope, block.filePath);
     },
 
     async setBlock(scope, label, value, opts) {
@@ -747,6 +863,8 @@ export function createMemoryStore(
           beforeChars: existing?.value.length, afterChars: value.length,
           beforeHash: existing ? hashValue(existing.value) : undefined,
           afterHash: hashValue(value),
+          beforeValue: existing?.value,
+          afterValue: value,
         });
 
         return {
@@ -835,6 +953,8 @@ export function createMemoryStore(
           afterChars: next.length,
           beforeHash: hashValue(block.value),
           afterHash: hashValue(next),
+          beforeValue: block.value,
+          afterValue: next,
         });
 
         return {
@@ -972,7 +1092,7 @@ export function createMemoryStore(
           if (path.resolve(sourcePath) !== path.resolve(targetPath)) {
             await fs.rename(sourcePath, targetPath);
           }
-          await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "archive", fromState: block.state, toState: "archived", source: opts?.source ?? block.source, reason: opts?.reason ?? "archived", supersededBy: opts?.supersededBy ?? block.supersededBy, beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value) });
+          await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "archive", fromState: block.state, toState: "archived", source: opts?.source ?? block.source, reason: opts?.reason ?? "archived", supersededBy: opts?.supersededBy ?? block.supersededBy, beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value), beforeValue: block.value, afterValue: block.value });
           return { scope, label: block.label, state: "archived" as const, archivedPath: targetPath };
         }
 
@@ -1010,7 +1130,7 @@ export function createMemoryStore(
           stateReason: opts?.reason ?? (state === "superseded" ? "superseded" : undefined),
         });
 
-        await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "transition", fromState: block.state, toState: state, source: opts?.source ?? block.source, reason: opts?.reason, supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined), beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value) });
+        await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "transition", fromState: block.state, toState: state, source: opts?.source ?? block.source, reason: opts?.reason, supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined), beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value), beforeValue: block.value, afterValue: block.value });
         return { scope, label: block.label, state };
       });
     },

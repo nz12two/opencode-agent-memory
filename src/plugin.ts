@@ -31,6 +31,7 @@ import {
   MemorySet,
   MemoryTransition,
   MemoryHistory,
+  MemoryRollback,
   MemoryRelated,
   MemoryPromote,
 } from "./tools";
@@ -98,6 +99,7 @@ const MemoryPlugin = Plugin.define({
           MemoryArchive(store, { disableGlobal }),
           MemoryTransition(store, { disableGlobal }),
           MemoryHistory(store, { disableGlobal }),
+          MemoryRollback(store, { disableGlobal }),
           MemoryRelated(store, { disableGlobal }),
           MemoryPromote(store, { disableGlobal }),
           MemoryDoctor(store, {

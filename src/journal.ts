@@ -1106,7 +1106,7 @@ export function createJournalStore(configDir?: string, opts?: JournalStoreOption
             } else {
               // No usable embedding; fall back to text match
               exactHit = Boolean(foldedQueryText && haystack.includes(foldedQueryText));
-              score = exactHit ? 0.5 : 0;
+              score = exactHit ? 0.9 : 0;
             }
           } else {
             // Text search fallback

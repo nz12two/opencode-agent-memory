@@ -78,7 +78,13 @@
     "publish_at": "",
     "status": "pending",
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
+  },
+  {
+    "version": "1.0.1",
+    "tag": "v1.0.1",
+    "commit": "",
+    "publish_at": "",
+    "status": "pending",
+    "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
   }
 ]
-
-

@@ -188,6 +188,8 @@ export function MemoryGet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
       if (!block) {
         throw new Error(`Memory block not found: ${args.label} (scopes tried: ${scopes.join(", ")}).`);
       }
+      // Record explicit read as usage (throttled inside store).
+      try { block = await store.touchBlock(block.scope, block.label); } catch { /* best-effort */ }
 
       const meta = [
         `chars=${block.value.length}/${block.limit} read_only=${block.readOnly} state=${block.state}`,
@@ -575,6 +577,40 @@ export function MemoryHistory(store: MemoryStore, opts?: MemoryToolOptions): Too
       const events = await store.getHistory(scope, args.label, args.limit ?? 20);
       if (events.length === 0) return { content: `No history for ${scope}:${args.label}` };
       return { content: events.map((e) => JSON.stringify(e)).join("\n") };
+    },
+  };
+}
+
+export function MemoryRollback(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_rollback",
+    description:
+      "Rollback a memory block to a previous snapshot from .history (safe editing). " +
+      "Uses the most recent history event that contains a beforeValue snapshot. " +
+      "steps=1 rolls back the last change; steps=2 the one before, etc.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        steps: { type: "integer", minimum: 1, maximum: 50 },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope; steps?: number };
+      const scope = (args.scope ?? "project") as MemoryScope;
+      const block = await store.rollbackBlock(scope, args.label, args.steps ?? 1);
+      return {
+        content: [
+          `Rolled back ${block.scope}:${block.label}`,
+          `state=${block.state} chars=${block.value.length}/${block.limit}`,
+          block.stateReason ? `reason=${block.stateReason}` : null,
+        ].filter(Boolean).join("\n"),
+      };
     },
   };
 }

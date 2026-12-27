@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- **Fix retrieval trace**: fallback sem embedding agora usa score coerente com match exato (0.9) em vez de 0.5 com reason de "0.90 floor".
+- **Fix lifecycle restore**: `memory_transition` para `active` volta `inject:true` (bloco restaurado fica visível); `superseded` segue oculto.
+- **Safe editing**: history append-only com `beforeValue/afterValue` (capado), rotação do `.history/*.jsonl`, `replace` passa a registrar history, e nova tool `memory_rollback` (snapshot anterior por `steps`).
+- **Usage telemetry real**: `memory_get` registra uso via `touchBlock` (throttled 1h, sem alterar `updatedAt`).
+- **Doctor noise**: near-duplicate ignora blocos `superseded` além de `archived`.
+
 ## 1.0.0
 
 - **Stable contract (1.0.0)**: contrato de memória estabilizado (blocos + journal + tools), migração backward-compatible de blocos legados, lifecycle/doctor/history/dedup/conflict/decay/report-only por padrão.
