@@ -4,7 +4,7 @@
     "tag": "v0.5.3",
     "commit": "9b26ad67fc6a0a2f20d46fbff4d2cd2fbe53a14",
     "publish_at": "2026-12-27T19:00:00Z",
-    "status": "pending",
+    "status": "published",
     "notes": "Observability: doctor detalhado, métricas de retrieval, logs estruturados, trace why-recalled"
   },
   {
