@@ -1,0 +1,139 @@
+name: scheduled-release
+
+on:
+  schedule:
+    - cron: "0 13 * * *" # daily 13:00 UTC; publica o que venceu na fila
+  workflow_dispatch:
+    inputs:
+      force_version:
+        description: "Publicar esta versão da fila agora (ex: 0.5.3), ignorando data"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  publish-due:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Pick due release from queue
+        id: pick
+        shell: bash
+        env:
+          FORCE_VERSION: ${{ inputs.force_version }}
+        run: |
+          set -euo pipefail
+          QUEUE=".github/release-queue.json"
+          if [ ! -f "$QUEUE" ]; then
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            echo "No release-queue.json"
+            exit 0
+          fi
+          TODAY=$(date -u +%F)
+          export TODAY FORCE_VERSION QUEUE
+          python3 - <<'PY'
+          import json, os
+          qpath = os.environ['QUEUE']
+          today = os.environ['TODAY']
+          force = os.environ.get('FORCE_VERSION','').strip()
+          q = json.load(open(qpath))
+          pick = None
+          for item in q:
+              if item.get('status') != 'pending':
+                  continue
+              if force:
+                  if item.get('version') == force:
+                      pick = item
+                      break
+              else:
+                  d = (item.get('publish_at') or '').strip()
+                  if d and d <= today:
+                      pick = item
+                      break
+          out = os.environ['GITHUB_OUTPUT']
+          with open(out, 'a') as f:
+              if not pick:
+                  f.write('due=false\n')
+                  print('No due release (today=' + today + ')')
+              else:
+                  f.write('due=true\n')
+                  f.write('version=' + pick['version'] + '\n')
+                  f.write('tag=' + pick['tag'] + '\n')
+                  f.write('commit=' + (pick.get('commit') or '') + '\n')
+                  notes = (pick.get('notes') or pick['version']).replace('%','%25').replace('\n','%0A').replace('\r','%0D')
+                  f.write('notes=' + notes + '\n')
+                  print('Due: ' + pick['version'] + ' tag=' + pick['tag'] + ' commit=' + (pick.get('commit') or '(empty)'))
+          PY
+
+      - name: Validate pick
+        if: steps.pick.outputs.due == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+          COMMIT: ${{ steps.pick.outputs.commit }}
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$COMMIT" ]; then
+            echo "::error::release-queue.json: version $VERSION has empty commit. Fill commit SHA before scheduling."
+            exit 1
+          fi
+          git cat-file -e "$COMMIT^{commit}"
+
+      - name: Create GitHub Release (page + tag)
+        if: steps.pick.outputs.due == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.pick.outputs.tag }}
+          COMMIT: ${{ steps.pick.outputs.commit }}
+          VERSION: ${{ steps.pick.outputs.version }}
+          NOTES: ${{ steps.pick.outputs.notes }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          printf '## %s\n\n%s\n\n(Prepared/tested; published by scheduled-release queue.)\n' "$TAG" "$NOTES" > "$NOTES_FILE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping creation."
+          else
+            gh release create "$TAG" \
+              --target "$COMMIT" \
+              --title "$TAG" \
+              --notes-file "$NOTES_FILE"
+            echo "Release $TAG created."
+          fi
+
+
+      - name: Mark queue item as done
+        if: steps.pick.outputs.due == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, datetime
+          v = os.environ['VERSION']
+          p = '.github/release-queue.json'
+          q = json.load(open(p))
+          for item in q:
+              if item.get('version') == v and item.get('status') == 'pending':
+                  item['status'] = 'published'
+                  item['published_at'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+                  break
+          open(p,'w').write(json.dumps(q, indent=2, ensure_ascii=False) + '\n')
+          print('marked done:', v)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/release-queue.json
+          git commit -m "chore(release): mark ${VERSION} published [skip ci]" || echo "Nothing to commit"
+          git push
+

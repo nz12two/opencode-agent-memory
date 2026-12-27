@@ -3,6 +3,12 @@ name: release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. v0.5.3)"
+        required: true
+        type: string
 
 jobs:
   publish:
@@ -13,8 +19,24 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve tag
+        id: meta
+        shell: bash
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${EVENT_TAG:-${INPUT_TAG}}"
+          if [ -z "$TAG" ]; then
+            echo "::error::No tag resolved" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Publishing tag: $TAG"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.meta.outputs.tag }}
           persist-credentials: false
 
       - name: Setup Bun
@@ -40,9 +62,9 @@ jobs:
       - name: Upload release assets to GitHub
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          gh release upload "$RELEASE_TAG" ./*.tgz
+          gh release upload "$RELEASE_TAG" ./*.tgz --clobber
 
       # npm still needed for trusted publishing, see:
       # https://github.com/oven-sh/bun/issues/15601
