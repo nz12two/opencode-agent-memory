@@ -13,23 +13,23 @@ human path is below; this section is the contract you actually need.
 
 ### Install checklist (in order)
 
-1. `git clone https://github.com/nz12two/opencode-agent-memory.git`, then
-   `bun install` and `bun run build` inside it.
-2. Register the **absolute path** in `~/.config/opencode/opencode.jsonc`:
-   `"plugin": ["<absolute-path-to>/opencode-agent-memory"]`.
-3. Restart OpenCode — plugins load at boot only.
-4. Smoke test: `memory_list` answers; write a throwaway block with
+**Install via npm - do NOT git clone for a normal install:**
+
+1. In `~/.config/opencode/opencode.jsonc`, add
+   `"@nz12two/opencode-agent-memory@latest"` to the `"plugin"` array.
+   To pin a version, use `"@nz12two/opencode-agent-memory@0.5.3"`.
+2. Restart OpenCode - plugins load at boot only, and OpenCode resolves the
+   npm package on restart.
+3. Smoke test: `memory_list` answers; write a throwaway block with
    `memory_set`, read it back with `memory_get`, retire it with
    `memory_archive`; `journal_write` + `journal_read` round-trip (journal is
    **opt-in**: needs `journal.enabled` in config, see below);
    `memory_doctor` reports no errors.
-5. Embeddings are an optional peer dependency. A plain `bun install` does
-   not fetch `@huggingface/transformers` or any model, and search falling
-   back to BM25 is **expected behavior, not a defect** — do not "fix" it
-   unless the human asked for semantic search.
 
-Verify locally before declaring done: `bun run test` and
-`bun run typecheck` from the repo root, both green.
+Only use the local clone workflow under "Install (dev / local clone)" when
+developing this plugin itself. Embeddings are an optional peer dependency:
+search falling back to BM25 is **expected behavior, not a defect** - do not
+"fix" it unless the human asked for semantic search.
 
 ### Operating contract
 
@@ -180,6 +180,7 @@ Ask your agent to do this (or do it manually):
 1. Open `~/.config/opencode/opencode.jsonc`
 2. In `"plugin"`, add:
    `"@nz12two/opencode-agent-memory@latest"`
+   (with the scoped npm package name, not a GitHub URL or local clone path)
 3. Save and restart OpenCode.
 
 OpenCode resolves the npm package on restart. To pin a version, use
