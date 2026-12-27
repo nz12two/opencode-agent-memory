@@ -34,7 +34,7 @@
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
-    "commit": "",
+    "commit": "024445e",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory decay: relevância temporal+uso, reavaliação, archive só sugerido"
