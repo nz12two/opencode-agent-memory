@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
 
 import type { JournalStore } from "./journal";
+import { similarityScore } from "./memory";
 import type {
   MemoryBlock,
   MemoryBlockState,
@@ -481,6 +482,40 @@ export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): Too
         }
       }
       throw lastError;
+    },
+  };
+}
+
+export function MemoryRelated(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["all", "project"] as const) : (["all", "global", "project"] as const);
+  return {
+    name: "memory_related",
+    description: "Find blocks related to a label (rebuildable lookup). Uses content overlap; report-only.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        limit: { type: "integer", minimum: 1, maximum: 20 },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope | "all"; limit?: number };
+      const scope = args.scope ?? "all";
+      const blocks = await store.listBlocks(scope);
+      const target = blocks.find((b) => b.label === args.label);
+      if (!target) return { content: `Block not found: ${args.label}` };
+      const scored = blocks
+        .filter((b) => !(b.scope === target.scope && b.label === target.label))
+        .map((b) => ({ b, score: similarityScore(target.value, b.value) }))
+        .filter((x) => x.score >= 0.2)
+        .sort((a,b)=>b.score-a.score)
+        .slice(0, args.limit ?? 10);
+      if (scored.length === 0) return { content: `No related blocks for ${target.scope}:${target.label}` };
+      return { content: scored.map((x)=>`${x.b.scope}:${x.b.label} score=${x.score.toFixed(3)}`).join("\n") };
     },
   };
 }

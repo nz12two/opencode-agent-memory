@@ -31,6 +31,7 @@ import {
   MemorySet,
   MemoryTransition,
   MemoryHistory,
+  MemoryRelated,
 } from "./tools";
 import type { JournalContext } from "./tools";
 
@@ -96,6 +97,7 @@ const MemoryPlugin = Plugin.define({
           MemoryArchive(store, { disableGlobal }),
           MemoryTransition(store, { disableGlobal }),
           MemoryHistory(store, { disableGlobal }),
+          MemoryRelated(store, { disableGlobal }),
           MemoryDoctor(store, {
             disableGlobal,
             scanJournalIntegrity: async () => (journalStore ? journalStore.scanIntegrity() : []),

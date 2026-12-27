@@ -34,6 +34,7 @@ export type MemoryBlock = {
   lastUsedAt?: string;
   supersededBy?: string;
   stateReason?: string;
+  links?: string[];
 };
 
 
@@ -55,6 +56,7 @@ const FrontmatterSchema = z.looseObject({
   last_used: z.string().optional(),
   superseded_by: z.string().optional(),
   state_reason: z.string().optional(),
+  links: z.array(z.string()).optional(),
 });
 
 type ParsedFrontmatter = z.infer<typeof FrontmatterSchema>;
@@ -819,6 +821,22 @@ export function createMemoryStore(
           stateReason: block.stateReason,
         });
 
+        const dir = scopeDir(projectDirectory, scope);
+        await appendHistory(dir, {
+          ts: nowIso,
+          scope,
+          label: block.label,
+          op: "replace",
+          fromState: block.state,
+          toState: block.state ?? "active",
+          source: opts?.source ?? block.source,
+          reason: "replace",
+          beforeChars: block.value.length,
+          afterChars: next.length,
+          beforeHash: hashValue(block.value),
+          afterHash: hashValue(next),
+        });
+
         return {
           scope,
           label: block.label,
@@ -967,7 +985,12 @@ export function createMemoryStore(
           }
         }
 
-        const nextInject = state === "superseded" ? false : (block.inject ?? true);
+        // Restoring to active should make the block visible again; superseded
+        // blocks stay hidden. Other states preserve the current inject flag.
+        const nextInject =
+          state === "superseded" ? false
+          : state === "active" ? true
+          : (block.inject ?? true);
         await writeBlockFile(targetPath, {
           label: block.label,
           description: block.description,

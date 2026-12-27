@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- **Memory graph (optional/rebuildable)**: tool `memory_related` para lookup de blocos relacionados por overlap de conteúdo (sem auto-link destrutivo).
+
 ## 0.8.0
 
 - **Context engine (memory_search)**: ranking por overlap de tokens + metadados (scope project/recência/confiança/estado) e budget por `max_chars` (default 4000); saída mantém `scope:label:line`.
