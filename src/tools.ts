@@ -5,6 +5,7 @@ import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
 import type { JournalStore } from "./journal";
 import type {
   MemoryBlock,
+  MemoryBlockState,
   MemoryEdit,
   MemoryScope,
   MemoryStore,
@@ -69,10 +70,13 @@ export function MemoryList(store: MemoryStore, opts?: MemoryToolOptions): ToolIn
         Math.max(0, Math.floor((Date.now() - b.lastModified.getTime()) / 86400000));
       const stalest = blocks.reduce((oldest, b) => (ageDays(b) > ageDays(oldest) ? b : oldest), blocks[0] as MemoryBlock);
       const listing = blocks
-        .map(
-          (b) =>
-            `${b.scope}:${b.label}\n  read_only=${b.readOnly} inject=${b.inject} chars=${b.value.length}/${b.limit} updated=${b.lastModified.toISOString()} age=${ageDays(b)}d\n  ${b.description}`,
-        )
+        .map((b) => {
+          const state = b.state && b.state !== "active" ? ` state=${b.state}` : "";
+          const src = b.source ? ` source=${b.source}` : "";
+          const conf = typeof b.confidence === "number" ? ` confidence=${b.confidence}` : "";
+          const used = b.useCount > 0 ? ` use_count=${b.useCount}` : "";
+          return `${b.scope}:${b.label}\n  read_only=${b.readOnly} inject=${b.inject}${state} chars=${b.value.length}/${b.limit} updated=${b.lastModified.toISOString()} age=${ageDays(b)}d${src}${conf}${used}\n  ${b.description}`;
+        })
         .join("\n\n");
       return {
         content: `${listing}\n\nStalest block: ${stalest.scope}:${stalest.label} (age=${ageDays(stalest)}d, updated=${stalest.lastModified.toISOString()}).`,
@@ -108,6 +112,8 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
             "Compare-and-swap guard: the block's modification time (epoch ms) from memory_get. " +
             "The write fails if the block changed since then, instead of silently overwriting another session's edit.",
         },
+        source: { type: "string", description: "Provenance/source (e.g. user, agent, import, consolidation)." },
+        confidence: { type: "number", minimum: 0, maximum: 1, description: "Confidence 0..1 (optional)." },
       },
       required: ["label", "value"],
       additionalProperties: false,
@@ -121,6 +127,8 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         limit?: number;
         inject?: boolean;
         ifMtime?: number;
+        source?: string;
+        confidence?: number;
       };
       // Default to "project" for mutations (safer default)
       const scope = (args.scope ?? "project") as MemoryScope;
@@ -129,6 +137,8 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         limit: args.limit,
         inject: args.inject,
         ifMtime: args.ifMtime,
+        source: args.source,
+        confidence: args.confidence,
       });
       return formatWriteResult("Updated", result);
     },
@@ -178,11 +188,23 @@ export function MemoryGet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         throw new Error(`Memory block not found: ${args.label} (scopes tried: ${scopes.join(", ")}).`);
       }
 
+      const meta = [
+        `chars=${block.value.length}/${block.limit} read_only=${block.readOnly} state=${block.state}`,
+        `last_modified=${block.lastModified.toISOString()}`,
+        block.createdAt ? `created=${block.createdAt}` : null,
+        block.updatedAt ? `updated_at=${block.updatedAt}` : null,
+        block.source ? `source=${block.source}` : null,
+        typeof block.confidence === "number" ? `confidence=${block.confidence}` : null,
+        `use_count=${block.useCount}`,
+        block.lastUsedAt ? `last_used=${block.lastUsedAt}` : null,
+        block.supersededBy ? `superseded_by=${block.supersededBy}` : null,
+        block.stateReason ? `state_reason=${block.stateReason}` : null,
+      ].filter(Boolean).join(" ");
+
       return {
         content: [
           `${block.scope}:${block.label}`,
-          `chars=${block.value.length}/${block.limit} read_only=${block.readOnly}`,
-          `last_modified=${block.lastModified.toISOString()}`,
+          meta,
           block.description,
           "",
           block.value,
@@ -439,6 +461,68 @@ export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): Too
   };
 }
 
+export function MemoryTransition(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal
+    ? (["project"] as const)
+    : (["global", "project"] as const);
+
+  return {
+    name: "memory_transition",
+    description:
+      "Explicit memory lifecycle transition (0.6.0). States: active, archived, superseded. " +
+      "Never destructive by default: archived moves the file to .archive/ (recoverable); " +
+      "active restores an archived block back to the live dir. " +
+      "superseded stays in place but is marked non-injected. Use superseded_by/reason to " +
+      "record provenance of the transition. Without scope, project is tried before global.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        state: { type: "string", enum: ["active", "archived", "superseded"] },
+        superseded_by: { type: "string", description: "Label/ref that replaces this block (for superseded)." },
+        reason: { type: "string", description: "Short reason for the transition." },
+        source: { type: "string", description: "Provenance/source of this transition." },
+      },
+      required: ["label", "state"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as {
+        label: string;
+        scope?: MemoryScope;
+        state: MemoryBlockState;
+        superseded_by?: string;
+        reason?: string;
+        source?: string;
+      };
+      const scopes: MemoryScope[] = args.scope
+        ? [args.scope]
+        : disableGlobal
+          ? ["project"]
+          : ["project", "global"];
+
+      let lastError: unknown;
+      for (const scope of scopes) {
+        try {
+          const result = await store.transitionBlock(scope, args.label, args.state, {
+            supersededBy: args.superseded_by,
+            reason: args.reason,
+            source: args.source,
+          });
+          const extra = result.archivedPath ? ` -> ${result.archivedPath}` : "";
+          return { content: `Transitioned memory block ${result.scope}:${result.label} -> ${result.state}${extra}` };
+        } catch (error) {
+          lastError = error;
+          if (args.scope) throw error;
+        }
+      }
+      throw lastError;
+    },
+  };
+}
+
 export type JournalContext = {
   directory: string;
   getModel(sessionID: string): { model: string; provider: string } | undefined;
@@ -472,10 +556,19 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
       let stale = 0;
       let overLimit = 0;
       let emptyInjected = 0;
+      let archivedState = 0;
+      let supersededState = 0;
+      let activeState = 0;
 
       for (const block of blocks) {
         const id = `${block.scope}:${block.label}`;
         const ageDays = Math.max(0, Math.floor((now - block.lastModified.getTime()) / 86400000));
+        if (block.state === "archived") archivedState++;
+        else if (block.state === "superseded") supersededState++;
+        else activeState++;
+        if (block.state === "superseded" && block.inject) {
+          findings.push(`LIFECYCLE ${id} is superseded but inject=true (should be false)`);
+        }
         if (block.value.length > block.limit) {
           overLimit++;
           findings.push(
@@ -549,7 +642,7 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
 
       const header =
         `memory_doctor: ${blocks.length} blocks checked ` +
-        `(stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, ` +
+        `(active=${activeState}, archived=${archivedState}, superseded=${supersededState}, stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, ` +
         `on_demand=${onDemand}, integrity_issues=${integrityIssues.length}). Report-only, nothing written.`;
       const details = [journalStatsLine, journalCacheLine];
       return {

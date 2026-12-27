@@ -9,6 +9,7 @@ import { atomicWriteFile, buildFrontmatterDocument, createKeyedLock, splitFrontm
 import { getDefaultDescription } from "./letta";
 
 export type MemoryScope = "global" | "project";
+export type MemoryBlockState = "active" | "archived" | "superseded";
 
 export type MemoryBlock = {
   scope: MemoryScope;
@@ -23,8 +24,20 @@ export type MemoryBlock = {
   value: string;
   filePath: string;
   lastModified: Date;
+  // 0.6.0 lifecycle metadata (backward-compatible: defaults on read)
+  state: MemoryBlockState;
+  createdAt?: string;
+  updatedAt?: string;
+  source?: string;
+  confidence?: number;
+  useCount: number;
+  lastUsedAt?: string;
+  supersededBy?: string;
+  stateReason?: string;
 };
 
+
+const MemoryBlockStateSchema = z.enum(["active", "archived", "superseded"]);
 
 const FrontmatterSchema = z.looseObject({
   label: z.string().min(1).optional(),
@@ -32,6 +45,16 @@ const FrontmatterSchema = z.looseObject({
   limit: z.number().int().positive().optional(),
   read_only: z.boolean().optional(),
   inject: z.boolean().optional(),
+  // 0.6.0 lifecycle metadata
+  state: MemoryBlockStateSchema.optional(),
+  created: z.string().optional(),
+  updated_at: z.string().optional(),
+  source: z.string().optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  use_count: z.number().int().nonnegative().optional(),
+  last_used: z.string().optional(),
+  superseded_by: z.string().optional(),
+  state_reason: z.string().optional(),
 });
 
 type ParsedFrontmatter = z.infer<typeof FrontmatterSchema>;
@@ -62,7 +85,11 @@ async function readBlockFile(
   ]);
   const { frontmatterText, body } = splitFrontmatter(raw);
   const fm = parseFrontmatter(frontmatterText);
-  const knownKeys = new Set(["label", "description", "limit", "read_only", "inject"]);
+  const knownKeys = new Set([
+    "label", "description", "limit", "read_only", "inject",
+    "state", "created", "updated_at", "source", "confidence",
+    "use_count", "last_used", "superseded_by", "state_reason",
+  ]);
   const extraFrontmatter: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(fm)) {
     if (!knownKeys.has(key)) extraFrontmatter[key] = entry;
@@ -75,6 +102,7 @@ async function readBlockFile(
   const limit = fm.limit ?? DEFAULT_LIMIT;
   const readOnly = (fm.read_only ?? false) === true;
   const inject = (fm.inject ?? true) === true;
+  const state = fm.state ?? "active";
 
   return {
     scope,
@@ -87,6 +115,15 @@ async function readBlockFile(
     value: body.trim(),
     filePath,
     lastModified: stats.mtime,
+    state,
+    createdAt: fm.created,
+    updatedAt: fm.updated_at,
+    source: fm.source,
+    confidence: fm.confidence,
+    useCount: fm.use_count ?? 0,
+    lastUsedAt: fm.last_used,
+    supersededBy: fm.superseded_by,
+    stateReason: fm.state_reason,
   };
 }
 
@@ -94,6 +131,15 @@ async function writeBlockFile(
   filePath: string,
   block: Pick<MemoryBlock, "label" | "description" | "limit" | "readOnly" | "inject" | "value"> & {
     extraFrontmatter?: Record<string, unknown>;
+    state?: MemoryBlockState;
+    createdAt?: string;
+    updatedAt?: string;
+    source?: string;
+    confidence?: number;
+    useCount?: number;
+    lastUsedAt?: string;
+    supersededBy?: string;
+    stateReason?: string;
   },
 ): Promise<void> {
   const frontmatter: Record<string, unknown> = {
@@ -105,6 +151,18 @@ async function writeBlockFile(
     read_only: block.readOnly,
   };
   if (block.inject === false) frontmatter.inject = false;
+  // 0.6.0 lifecycle metadata (only persist meaningful values; keeps legacy files clean)
+  if (block.state && block.state !== "active") frontmatter.state = block.state;
+  if (block.createdAt) frontmatter.created = block.createdAt;
+  if (block.updatedAt) frontmatter.updated_at = block.updatedAt;
+  if (block.source) frontmatter.source = block.source;
+  if (typeof block.confidence === "number" && Number.isFinite(block.confidence)) {
+    frontmatter.confidence = block.confidence;
+  }
+  if (typeof block.useCount === "number" && block.useCount > 0) frontmatter.use_count = block.useCount;
+  if (block.lastUsedAt) frontmatter.last_used = block.lastUsedAt;
+  if (block.supersededBy) frontmatter.superseded_by = block.supersededBy;
+  if (block.stateReason) frontmatter.state_reason = block.stateReason;
   const content = buildFrontmatterDocument(frontmatter, block.value);
 
   await atomicWriteFile(filePath, content);
@@ -156,25 +214,41 @@ export type MemoryStore = {
     scope: MemoryScope,
     label: string,
     value: string,
-    opts?: { description?: string; limit?: number; inject?: boolean; ifMtime?: number },
+    opts?: {
+      description?: string;
+      limit?: number;
+      inject?: boolean;
+      ifMtime?: number;
+      source?: string;
+      confidence?: number;
+      state?: MemoryBlockState;
+      supersededBy?: string;
+      stateReason?: string;
+    },
   ): Promise<MemoryWriteResult>;
   replaceInBlock(
     scope: MemoryScope,
     label: string,
     oldText: string,
     newText: string,
-    opts?: { limit?: number; inject?: boolean },
+    opts?: { limit?: number; inject?: boolean; source?: string; confidence?: number },
   ): Promise<MemoryWriteResult>;
   replaceManyInBlock(
     scope: MemoryScope,
     label: string,
     edits: MemoryEdit[],
-    opts?: { limit?: number; inject?: boolean },
+    opts?: { limit?: number; inject?: boolean; source?: string; confidence?: number },
   ): Promise<MemoryWriteResult>;
   archiveBlock(
     scope: MemoryScope,
     label: string,
   ): Promise<{ scope: MemoryScope; label: string; archivedPath: string }>;
+  transitionBlock(
+    scope: MemoryScope,
+    label: string,
+    state: MemoryBlockState,
+    opts?: { supersededBy?: string; reason?: string; source?: string },
+  ): Promise<{ scope: MemoryScope; label: string; state: MemoryBlockState; archivedPath?: string }>;
 };
 
 const SEED_BLOCKS: Array<{ scope: MemoryScope; label: string }> = [
@@ -527,6 +601,8 @@ export function createMemoryStore(
 
         const description = (opts?.description ?? existing?.description ?? "").trim();
         const limit = opts?.limit ?? existing?.limit ?? 5000;
+        const nowIso = new Date().toISOString();
+        const nextState = opts?.state ?? existing?.state ?? "active";
 
         await writeBlockFile(filePath, {
           label: safeLabel,
@@ -536,6 +612,15 @@ export function createMemoryStore(
           inject: opts?.inject ?? existing?.inject ?? true,
           extraFrontmatter: existing?.extraFrontmatter,
           value,
+          state: nextState,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          source: opts?.source ?? existing?.source,
+          confidence: opts?.confidence ?? existing?.confidence,
+          useCount: existing?.useCount ?? 0,
+          lastUsedAt: existing?.lastUsedAt,
+          supersededBy: opts?.supersededBy ?? existing?.supersededBy,
+          stateReason: opts?.stateReason ?? existing?.stateReason,
         });
 
         return {
@@ -589,6 +674,7 @@ export function createMemoryStore(
         }
 
         const limit = opts?.limit ?? block.limit;
+        const nowIso = new Date().toISOString();
 
         await writeBlockFile(block.filePath, {
           label: block.label,
@@ -598,6 +684,15 @@ export function createMemoryStore(
           inject: opts?.inject ?? block.inject,
           extraFrontmatter: block.extraFrontmatter,
           value: next,
+          state: block.state ?? "active",
+          createdAt: block.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          source: opts?.source ?? block.source,
+          confidence: opts?.confidence ?? block.confidence,
+          useCount: block.useCount ?? 0,
+          lastUsedAt: block.lastUsedAt,
+          supersededBy: block.supersededBy,
+          stateReason: block.stateReason,
         });
 
         return {
@@ -624,11 +719,153 @@ export function createMemoryStore(
         const archiveDir = path.join(path.dirname(block.filePath), ".archive");
         await fs.mkdir(archiveDir, { recursive: true });
         const stamp = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 17);
+        // Mark state=archived before move so the archived file is self-describing (reversible).
+        const nowIso = new Date().toISOString();
+        await writeBlockFile(block.filePath, {
+          label: block.label,
+          description: block.description,
+          limit: block.limit,
+          readOnly: block.readOnly,
+          inject: false,
+          extraFrontmatter: block.extraFrontmatter,
+          value: block.value,
+          state: "archived",
+          createdAt: block.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          source: block.source,
+          confidence: block.confidence,
+          useCount: block.useCount ?? 0,
+          lastUsedAt: block.lastUsedAt,
+          supersededBy: block.supersededBy,
+          stateReason: block.stateReason ?? "archived",
+        });
         const archivedPath = path.join(archiveDir, `${block.label}-${stamp}.md`);
         await fs.rename(block.filePath, archivedPath);
 
         return { scope, label: block.label, archivedPath };
       });
     },
+
+    async transitionBlock(scope, label, state, opts) {
+      assertGlobalAllowed(scope);
+      const safeLabel = validateLabel(label);
+      const dir = scopeDir(projectDirectory, scope);
+      const livePath = path.join(dir, `${safeLabel}.md`);
+
+      // Locate block: live dir first, then .archive/ (restore case).
+      let located: MemoryBlock | null = null;
+      let fromArchivePath: string | null = null;
+      try {
+        located = await this.getBlock(scope, safeLabel);
+      } catch {
+        // look in .archive for latest archived file matching label
+        const archiveDir = path.join(dir, ".archive");
+        try {
+          const names = (await fs.readdir(archiveDir))
+            .filter((n) => n.startsWith(`${safeLabel}-`) && n.endsWith(".md"))
+            .sort();
+          const last = names[names.length - 1];
+          if (last) {
+            fromArchivePath = path.join(archiveDir, last);
+            located = await readBlockFile(scope, fromArchivePath);
+          }
+        } catch {
+          // no archive dir
+        }
+      }
+      if (!located) {
+        throw new Error(`Memory block not found: ${scope}:${safeLabel}`);
+      }
+
+      const lockPath = path.resolve(fromArchivePath ?? located.filePath);
+      return writeLock(lockPath, async () => {
+        // re-read under lock
+        let block: MemoryBlock;
+        let archivedSource: string | null = fromArchivePath;
+        if (archivedSource) {
+          block = await readBlockFile(scope, archivedSource);
+        } else {
+          try {
+            block = await this.getBlock(scope, safeLabel);
+          } catch {
+            // maybe archived between locate and lock
+            const archiveDir = path.join(dir, ".archive");
+            const names = (await fs.readdir(archiveDir)).filter((n) => n.startsWith(`${safeLabel}-`) && n.endsWith(".md")).sort();
+            const last = names[names.length - 1];
+            if (!last) throw new Error(`Memory block not found: ${scope}:${safeLabel}`);
+            archivedSource = path.join(archiveDir, last);
+            block = await readBlockFile(scope, archivedSource);
+          }
+        }
+        if (block.readOnly) {
+          throw new Error(`Memory block is read-only: ${scope}:${block.label}`);
+        }
+        const nowIso = new Date().toISOString();
+
+        // Archive is a physical move (existing behavior) + explicit state.
+        if (state === "archived") {
+          const archiveDir = path.join(dir, ".archive");
+          await fs.mkdir(archiveDir, { recursive: true });
+          const stamp = nowIso.replace(/[^0-9]/g, "").slice(0, 17);
+          const sourcePath = archivedSource ?? block.filePath;
+          const targetPath = path.join(archiveDir, `${block.label}-${stamp}.md`);
+          await writeBlockFile(sourcePath, {
+            label: block.label,
+            description: block.description,
+            limit: block.limit,
+            readOnly: block.readOnly,
+            inject: false,
+            extraFrontmatter: block.extraFrontmatter,
+            value: block.value,
+            state: "archived",
+            createdAt: block.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            source: opts?.source ?? block.source,
+            confidence: block.confidence,
+            useCount: block.useCount ?? 0,
+            lastUsedAt: block.lastUsedAt,
+            supersededBy: opts?.supersededBy ?? block.supersededBy,
+            stateReason: opts?.reason ?? "archived",
+          });
+          if (path.resolve(sourcePath) !== path.resolve(targetPath)) {
+            await fs.rename(sourcePath, targetPath);
+          }
+          return { scope, label: block.label, state: "archived" as const, archivedPath: targetPath };
+        }
+
+        // Restore from archive (if needed) then write active/superseded in live dir.
+        const targetPath = livePath;
+        if (archivedSource) {
+          await fs.mkdir(dir, { recursive: true });
+          if (path.resolve(archivedSource) !== path.resolve(targetPath)) {
+            await fs.rename(archivedSource, targetPath);
+          }
+        }
+
+        const nextInject = state === "superseded" ? false : (block.inject ?? true);
+        await writeBlockFile(targetPath, {
+          label: block.label,
+          description: block.description,
+          limit: block.limit,
+          readOnly: block.readOnly,
+          inject: nextInject,
+          extraFrontmatter: block.extraFrontmatter,
+          value: block.value,
+          state,
+          createdAt: block.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          source: opts?.source ?? block.source,
+          confidence: block.confidence,
+          useCount: block.useCount ?? 0,
+          lastUsedAt: block.lastUsedAt,
+          supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined),
+          stateReason: opts?.reason ?? (state === "superseded" ? "superseded" : undefined),
+        });
+
+        return { scope, label: block.label, state };
+      });
+    },
   };
 }
+
+

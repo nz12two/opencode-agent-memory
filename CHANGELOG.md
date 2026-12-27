@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- **Memory lifecycle metadata**: blocos ganham `state`, `created/updated_at`, `source`, `confidence`, `use_count`, `last_used`, `superseded_by`, `state_reason` (backward-compatible: defaults na leitura; sem migration destrutiva).
+- **Explicit transitions**: nova tool `memory_transition` (`active|archived|superseded`). `superseded` fica no lugar (não injetado); `archived` move para `.archive/` com metadata gravada (reversível); `active` restaura bloco arquivado.
+- **Archive policy**: `memory_archive` marca estado antes de mover; archive/restore nunca destrutivo.
+- **Tools**: `memory_set` aceita `source/confidence`; `memory_get/list/doctor` expõem metadata/contagem de estados.
+
 ## 0.5.3
 
 - **Observability (opt-in)**: `src/observability.ts` adiciona logger estruturado (`createLogger({ logs, level })`), desligado por default.
