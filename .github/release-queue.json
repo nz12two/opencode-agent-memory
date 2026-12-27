@@ -2,7 +2,7 @@
   {
     "version": "0.5.3",
     "tag": "v0.5.3",
-    "commit": "",
+    "commit": "c235ed8",
     "publish_at": "",
     "status": "pending",
     "notes": "Observability: doctor detalhado, métricas de retrieval, logs estruturados, trace why-recalled"
@@ -80,3 +80,5 @@
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
   }
 ]
+
+
