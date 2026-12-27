@@ -14,6 +14,8 @@ import type {
 export type MemoryToolOptions = {
   disableGlobal?: boolean;
   scanJournalIntegrity?: () => Promise<string[]>;
+  journalCacheStats?: () => Promise<{ loaded: boolean; dirty: boolean; entries: number; cacheFile: string; cacheFileExists: boolean }>;
+  journalStats?: () => Promise<{ entries: number; sidecars: number }>;
 };
 
 const labelSchema = {
@@ -448,7 +450,8 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
     name: "memory_doctor",
     description:
       "Report-only health check of memory blocks: stale (untouched >30d), over-limit, " +
-      "empty injected blocks, and long lines duplicated across blocks. Never writes anything.",
+      "empty injected blocks, duplicated lines, integrity issues (including orphan sidecars), " +
+      "and journal cache state. Never writes anything.",
     input: {
       type: "object",
       properties: {
@@ -466,19 +469,25 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
       const findings: string[] = [];
       const now = Date.now();
       const lineOwners = new Map<string, Set<string>>();
+      let stale = 0;
+      let overLimit = 0;
+      let emptyInjected = 0;
 
       for (const block of blocks) {
         const id = `${block.scope}:${block.label}`;
         const ageDays = Math.max(0, Math.floor((now - block.lastModified.getTime()) / 86400000));
         if (block.value.length > block.limit) {
+          overLimit++;
           findings.push(
             `OVER-LIMIT ${id} chars=${block.value.length}/${block.limit} (over by ${block.value.length - block.limit})`,
           );
         }
         if (ageDays > 30) {
+          stale++;
           findings.push(`STALE ${id} age=${ageDays}d updated=${block.lastModified.toISOString().slice(0, 10)}`);
         }
         if (block.inject && block.value.trim().length === 0) {
+          emptyInjected++;
           findings.push(`EMPTY ${id} is injected but has no content`);
         }
         for (const rawLine of block.value.split("\n")) {
@@ -518,13 +527,35 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
         findings.push(`[integrity] ${issue}`);
       }
 
+      let journalCacheLine = "journal cache: unavailable";
+      if (opts?.journalCacheStats) {
+        try {
+          const c = await opts.journalCacheStats();
+          journalCacheLine = `journal cache: loaded=${c.loaded} dirty=${c.dirty} entries=${c.entries} file=${c.cacheFileExists ? "present" : "missing"} (${c.cacheFile})`;
+        } catch (err) {
+          journalCacheLine = `journal cache: error (${(err as Error).message})`;
+        }
+      }
+
+      let journalStatsLine = "journal stats: unavailable";
+      if (opts?.journalStats) {
+        try {
+          const s = await opts.journalStats();
+          journalStatsLine = `journal stats: entries=${s.entries} sidecars=${s.sidecars}`;
+        } catch (err) {
+          journalStatsLine = `journal stats: error (${(err as Error).message})`;
+        }
+      }
+
       const header =
         `memory_doctor: ${blocks.length} blocks checked ` +
-        `(${onDemand} on-demand inject=false - by design, not a finding), integrity issues=${integrityIssues.length}. Report-only, nothing written.`;
+        `(stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, ` +
+        `on_demand=${onDemand}, integrity_issues=${integrityIssues.length}). Report-only, nothing written.`;
+      const details = [journalStatsLine, journalCacheLine];
       return {
         content: findings.length > 0
-          ? `${header}\n\n${findings.join("\n")}`
-          : `${header}\n\nNo findings: nothing stale, over-limit, empty, duplicated, or corrupt.`,
+          ? `${header}\n${details.join("\n")}\n\n${findings.join("\n")}`
+          : `${header}\n${details.join("\n")}\n\nNo findings: nothing stale, over-limit, empty, duplicated, or corrupt.`,
       };
     },
   };
@@ -646,7 +677,8 @@ export function JournalSearch(store: JournalStore): ToolInfo {
       "Search journal entries using semantic similarity. Returns matching entries " +
       "sorted by relevance. All filters are optional and combined with AND logic. " +
       "Use with no arguments to list recent entries. Use offset to paginate. " +
-      "since/until take ISO dates (YYYY-MM-DD = local calendar day, or full ISO) and filter by entry date.",
+      "since/until take ISO dates (YYYY-MM-DD = local calendar day, or full ISO) and filter by entry date. " +
+      "Set trace=true to include per-hit recall reasons and retrieval metrics.",
     input: {
       type: "object",
       properties: {
@@ -663,6 +695,11 @@ export function JournalSearch(store: JournalStore): ToolInfo {
           description:
             "Include auto-captured turns (raw transcript written automatically). Hidden by default to keep results readable.",
         },
+        trace: {
+          type: "boolean",
+          description:
+            "Include retrieval diagnostics (hit source/origin, scores, timing) and why each entry was recalled.",
+        },
       },
       additionalProperties: false,
     },
@@ -677,6 +714,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
         limit?: number;
         offset?: number;
         includeAutoCapture?: boolean;
+        trace?: boolean;
       };
       const tags = args.tags
         ? args.tags
@@ -695,14 +733,19 @@ export function JournalSearch(store: JournalStore): ToolInfo {
         until: args.until,
         limit: args.limit,
         offset: args.offset,
+        trace: args.trace === true,
       });
+
+      const metricsLine = result.metrics
+        ? `\nRetrieval: ${result.metrics.durationMs}ms path=${result.metrics.path} candidates=${result.metrics.candidates} matched=${result.metrics.matched} embedding=${result.metrics.embeddingUsed ? "on" : "off"} origins=${Object.entries(result.metrics.origins).filter(([, v]) => v > 0).map(([k, v]) => `${k}:${v}`).join(",") || "none"}`
+        : "";
 
       if (result.entries.length === 0) {
         const tagsLine =
           result.allTags.length > 0
             ? `\nTags in use: ${result.allTags.join(", ")}`
             : "";
-        return { content: `No journal entries found.${tagsLine}` };
+        return { content: `No journal entries found.${metricsLine}${tagsLine}` };
       }
 
       const offset = args.offset ?? 0;
@@ -712,6 +755,7 @@ export function JournalSearch(store: JournalStore): ToolInfo {
           ? `\nTags in use: ${result.allTags.join(", ")}`
           : "";
 
+      const traceById = new Map((result.metrics?.traces ?? []).map((t) => [t.id, t]));
       const lines = result.entries.map((e) => {
         const tagStr =
           e.tags.length > 0
@@ -719,10 +763,14 @@ export function JournalSearch(store: JournalStore): ToolInfo {
             : "";
         const project = e.project ? path.basename(e.project) : "?";
         const session = e.sessionId ? e.sessionId.slice(0, 8) : "?";
-        return `${e.id}\n  ${e.title}${tagStr}\n  ${e.created.toISOString()}\n  from=${project} session=${session}`;
+        const trace = traceById.get(e.id);
+        const traceLine = trace
+          ? `\n  recall=${trace.origin} score=${trace.score}${trace.bm25 !== undefined ? ` bm25=${trace.bm25}` : ""}${trace.cosine !== undefined ? ` cosine=${trace.cosine}` : ""}${trace.embeddingBackfilled ? " backfilled=1" : ""}\n  why=${trace.reason}`
+          : "";
+        return `${e.id}\n  ${e.title}${tagStr}\n  ${e.created.toISOString()}\n  from=${project} session=${session}${traceLine}`;
       });
 
-      return { content: `${header}${tagsLine}\n\n${lines.join("\n\n")}` };
+      return { content: `${header}${metricsLine}${tagsLine}\n\n${lines.join("\n\n")}` };
     },
   };
 }

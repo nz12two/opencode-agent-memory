@@ -1,7 +1,7 @@
 {
   "name": "@nz12two/opencode-agent-memory",
-  "version": "0.5.2",
-  "description": "Letta-style editable memory blocks for OpenCode. Fork with hybrid BM25 search, journal dreaming, memory doctor/archive and multilingual embeddings.",
+  "version": "0.5.3",
+  "description": "Letta-style editable memory blocks for OpenCode. Hybrid BM25 search, journal dreaming, memory doctor/archive and multilingual embeddings.",
   "author": "Josh Thomas <josh@joshthomas.dev> (upstream), nz12two (fork)",
   "license": "MIT",
   "publishConfig": {
@@ -57,3 +57,4 @@
     }
   }
 }
+

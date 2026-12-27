@@ -32,9 +32,45 @@ const ConfigSchema = z.looseObject({
       disable_global: z.boolean().optional(),
     })
     .optional(),
+  observability: z
+    .looseObject({
+      logs: z.boolean().optional(),
+      level: z.enum(["debug", "info", "warn", "error"]).optional(),
+    })
+    .optional(),
 });
 
 export type AgentMemoryConfig = z.infer<typeof ConfigSchema>;
+
+export type RetrievalOrigin = "hybrid" | "embedding" | "bm25" | "exact" | "title" | "chronological";
+
+export type RecallTrace = {
+  id: string;
+  origin: RetrievalOrigin;
+  score: number;
+  bm25?: number;
+  cosine?: number;
+  exact: boolean;
+  title: boolean;
+  importance?: number;
+  recency?: number;
+  embeddingBackfilled?: boolean;
+  reason: string;
+};
+
+export type SearchMetrics = {
+  durationMs: number;
+  candidates: number;
+  matched: number;
+  embeddingUsed: boolean;
+  path: "fast" | "chronological" | "hybrid" | "text";
+  origins: Record<RetrievalOrigin, number>;
+  traces?: RecallTrace[];
+};
+
+function emptyOrigins(): Record<RetrievalOrigin, number> {
+  return { hybrid: 0, embedding: 0, bm25: 0, exact: 0, title: 0, chronological: 0 };
+}
 
 export async function loadConfig(
   configDir?: string,
@@ -384,17 +420,36 @@ export type JournalStore = {
     until?: string;
     limit?: number;
     offset?: number;
-  }): Promise<{ entries: JournalEntry[]; total: number; allTags: string[] }>;
+    trace?: boolean;
+  }): Promise<{ entries: JournalEntry[]; total: number; allTags: string[]; metrics: SearchMetrics }>;
 
-  // Report-only integrity scan: broken/unreadable entries and orphan temp files.
+  // Report-only integrity scan: broken/unreadable entries, orphan temp files
+  // and orphan embedding sidecars.
   scanIntegrity(): Promise<string[]>;
+
+  // Report-only file counts (journal entries and embedding sidecars).
+  stats(): Promise<{ entries: number; sidecars: number }>;
+
+  // Report-only state of the persisted metadata cache (diagnostics).
+  cacheStats(): Promise<{
+    loaded: boolean;
+    dirty: boolean;
+    entries: number;
+    cacheFile: string;
+    cacheFileExists: boolean;
+  }>;
 
   // Local backup/restore (reversible). Copies journal dir to/from destDir.
   backup(destDir: string): Promise<{ destDir: string; files: number }>;
   restore(srcDir: string): Promise<{ srcDir: string; files: number }>;
 };
 
-export function createJournalStore(configDir?: string): JournalStore {
+export type JournalStoreOptions = {
+  log?: (level: "debug" | "info" | "warn" | "error", event: string, data?: Record<string, unknown>) => void;
+};
+
+export function createJournalStore(configDir?: string, opts?: JournalStoreOptions): JournalStore {
+  const log = opts?.log ?? (() => {});
   const journalDir = path.join(
     configDir ?? path.join(os.homedir(), ".config", "opencode"),
     "journal",
@@ -749,6 +804,10 @@ export function createJournalStore(configDir?: string): JournalStore {
     },
 
     async search(query) {
+      const startedAt = Date.now();
+      const originCounts = emptyOrigins();
+      const traceByEntry = new Map<JournalEntry, RecallTrace>();
+      let candidates = 0;
       const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
       const offset = Math.max(query.offset ?? 0, 0);
       const sinceDate = parseDateBound(query.since, false, "since");
@@ -769,7 +828,19 @@ export function createJournalStore(configDir?: string): JournalStore {
           .sort()
           .reverse(); // Newest first
       } catch {
-        return { entries: [], total: 0, allTags: [] };
+        return {
+          entries: [],
+          total: 0,
+          allTags: [],
+          metrics: {
+            durationMs: Date.now() - startedAt,
+            candidates: 0,
+            matched: 0,
+            embeddingUsed: false,
+            path: "fast",
+            origins: originCounts,
+          },
+        };
       }
 
       // If a text query is provided, try semantic search first
@@ -886,7 +957,31 @@ export function createJournalStore(configDir?: string): JournalStore {
           for (const tag of loaded.entry.tags) fastTags.add(tag);
         }
         await flushMetaCache();
-        return { entries: fastEntries, total: eligible.length, allTags: Array.from(fastTags).sort() };
+        const origins = emptyOrigins();
+        origins.chronological = fastEntries.length;
+        return {
+          entries: fastEntries,
+          total: eligible.length,
+          allTags: Array.from(fastTags).sort(),
+          metrics: {
+            durationMs: Date.now() - startedAt,
+            candidates: files.length,
+            matched: eligible.length,
+            embeddingUsed: false,
+            path: "fast",
+            origins,
+            traces: query.trace
+              ? fastEntries.map((entry) => ({
+                  id: entry.id,
+                  origin: "chronological" as RetrievalOrigin,
+                  score: entry.created.getTime(),
+                  exact: false,
+                  title: false,
+                  reason: "chronological listing (no text query)",
+                }))
+              : undefined,
+          },
+        };
       }
 
       const loadedEntries: Awaited<ReturnType<typeof loadEntry>>[] = [];
@@ -895,6 +990,7 @@ export function createJournalStore(configDir?: string): JournalStore {
           files.slice(start, start + JOURNAL_LOAD_CONCURRENCY).map(loadEntry),
         ));
       }
+      candidates = loadedEntries.filter(Boolean).length;
 
       // BM25 corpus stats over the metadata-filtered candidates, computed
       // once per search (title tokens counted twice: titles are the
@@ -956,12 +1052,17 @@ export function createJournalStore(configDir?: string): JournalStore {
 
         // Score the entry
         let score = 0;
+        let cosine: number | undefined;
+        let exactHit = false;
+        let backfilled = false;
+        const titleHit = Boolean(query.text && titleMatches(query.text, entry.title));
 
         if (query.text) {
           const bm25 = queryTokens.length > 0 && corpusSize > 0
             ? bm25Score(queryTokens, docTokensByEntry.get(entry) ?? [], documentFrequency, corpusSize, avgDocLength)
             : 0;
           const bm25Norm = bm25 > 0 ? bm25 / (bm25 + 6) : 0;
+          const haystack = foldText(`${entry.title}\n${entry.body}`);
 
           if (queryEmbedding) {
             // Semantic search. Sidecars can be missing (the write-time
@@ -979,13 +1080,14 @@ export function createJournalStore(configDir?: string): JournalStore {
                   loaded.embeddingMtimeMs = sidecarStat.mtimeMs;
                   loaded.embeddingSize = sidecarStat.size;
                 }
+                backfilled = true;
               } catch {
                 entryEmbedding = undefined;
               }
             }
 
             if (entryEmbedding && entryEmbedding.length === queryEmbedding.length) {
-              const cosine = cosineSimilarity(queryEmbedding, entryEmbedding);
+              cosine = cosineSimilarity(queryEmbedding, entryEmbedding);
               // Hybrid recall: cosine carries semantics, BM25 carries exact
               // vocabulary overlap — the band where e5 cosines compress.
               // Measured on 15 labeled paraphrase queries over the real
@@ -999,21 +1101,20 @@ export function createJournalStore(configDir?: string): JournalStore {
               // irrelevant PT passage scored 0.81), so a 0.5 floor never
               // fires; 0.9 sits above the band — an exact folded phrase is
               // near-certain relevance.
-              if (foldedQueryText && foldText(`${entry.title}\n${entry.body}`).includes(foldedQueryText)) {
-                score = Math.max(score, 0.9);
-              }
+              exactHit = Boolean(foldedQueryText && haystack.includes(foldedQueryText));
+              if (exactHit) score = Math.max(score, 0.9);
             } else {
               // No usable embedding; fall back to text match
-              const haystack = foldText(`${entry.title}\n${entry.body}`);
-              score = foldedQueryText && haystack.includes(foldedQueryText) ? 0.5 : 0;
+              exactHit = Boolean(foldedQueryText && haystack.includes(foldedQueryText));
+              score = exactHit ? 0.5 : 0;
             }
           } else {
             // Text search fallback
-            const haystack = foldText(`${entry.title}\n${entry.body}`);
-            score = foldedQueryText && haystack.includes(foldedQueryText) ? 1 : 0;
+            exactHit = Boolean(foldedQueryText && haystack.includes(foldedQueryText));
+            score = exactHit ? 1 : 0;
           }
 
-          if (titleMatches(query.text, entry.title)) {
+          if (titleHit) {
             // Above the e5 cosine band (irrelevant passages measure ~0.8).
             score = Math.max(score, 0.9);
           }
@@ -1033,9 +1134,58 @@ export function createJournalStore(configDir?: string): JournalStore {
           score *= importanceFactor * recencyFactor;
 
           if (score <= 0) continue;
+
+          // Retrieval observability: classify the dominant signal and build
+          // an optional per-hit trace explaining why this entry was recalled.
+          let origin: RetrievalOrigin;
+          let reason: string;
+          if (exactHit) {
+            origin = "exact";
+            reason = "exact folded phrase in title/body (0.90 floor)";
+          } else if (titleHit) {
+            origin = "title";
+            reason = "title match (0.90 floor)";
+          } else if (cosine !== undefined) {
+            origin = bm25Norm > 0 ? "hybrid" : "embedding";
+            reason = bm25Norm > 0 ? "hybrid 0.8*cosine + 0.2*bm25" : "semantic cosine";
+          } else if (bm25Norm > 0) {
+            origin = "bm25";
+            reason = "BM25 keyword overlap";
+          } else {
+            origin = "exact";
+            reason = "exact substring fallback";
+          }
+          const parts = [reason];
+          if (bm25Norm > 0) parts.push(`bm25=${bm25Norm.toFixed(3)}`);
+          if (cosine !== undefined) parts.push(`cosine=${cosine.toFixed(3)}`);
+          parts.push(`importance=${importanceFactor.toFixed(2)}`, `recency=${recencyFactor.toFixed(2)}`);
+          if (backfilled) parts.push("embedding=backfilled");
+          traceByEntry.set(entry, {
+            id: entry.id,
+            origin,
+            score: Number(score.toFixed(4)),
+            bm25: bm25Norm > 0 ? Number(bm25Norm.toFixed(4)) : undefined,
+            cosine: cosine !== undefined ? Number(cosine.toFixed(4)) : undefined,
+            exact: exactHit,
+            title: titleHit,
+            importance: Number(importanceFactor.toFixed(3)),
+            recency: Number(recencyFactor.toFixed(3)),
+            embeddingBackfilled: backfilled || undefined,
+            reason: parts.join("; "),
+          });
+          originCounts[origin]++;
         } else {
           // No text query - chronological order (score by recency)
           score = entry.created.getTime();
+          originCounts.chronological++;
+          traceByEntry.set(entry, {
+            id: entry.id,
+            origin: "chronological",
+            score,
+            exact: false,
+            title: false,
+            reason: "chronological listing (no text query)",
+          });
         }
 
         entries.push({ entry, score });
@@ -1050,10 +1200,30 @@ export function createJournalStore(configDir?: string): JournalStore {
       entries = entries.slice(offset, offset + limit);
 
       await flushMetaCache();
+      const metrics: SearchMetrics = {
+        durationMs: Date.now() - startedAt,
+        candidates,
+        matched: total,
+        embeddingUsed: Boolean(queryEmbedding),
+        path: query.text ? "hybrid" : "chronological",
+        origins: originCounts,
+        traces: query.trace
+          ? entries.map((e) => traceByEntry.get(e.entry)).filter((t): t is RecallTrace => Boolean(t))
+          : undefined,
+      };
+      log("debug", "journal.search", {
+        text: query.text ? query.text.slice(0, 120) : undefined,
+        total,
+        durationMs: metrics.durationMs,
+        embeddingUsed: metrics.embeddingUsed,
+        path: metrics.path,
+        origins: metrics.origins,
+      });
       return {
         entries: entries.map((e) => e.entry),
         total,
         allTags: Array.from(tagSet).sort(),
+        metrics,
       };
     },
 
@@ -1066,11 +1236,18 @@ export function createJournalStore(configDir?: string): JournalStore {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return issues;
         return [`unreadable journal dir: ${journalDir} (${(err as Error).message})`];
       }
+      const mdNames = new Set(dirEntries.filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => e.name));
       for (const entry of dirEntries) {
         if (!entry.isFile()) continue;
         const full = path.join(journalDir, entry.name);
         if (entry.name.endsWith(".tmp")) {
           issues.push(`orphan temp file: ${full}`);
+          continue;
+        }
+        if (entry.name.endsWith(".embedding")) {
+          if (!mdNames.has(entry.name.replace(/\.embedding$/, ".md"))) {
+            issues.push(`orphan embedding sidecar: ${full}`);
+          }
           continue;
         }
         if (!entry.name.endsWith(".md")) continue;
@@ -1081,6 +1258,30 @@ export function createJournalStore(configDir?: string): JournalStore {
         }
       }
       return issues;
+    },
+
+    async stats(): Promise<{ entries: number; sidecars: number }> {
+      let names: string[];
+      try {
+        names = await fs.readdir(journalDir);
+      } catch {
+        return { entries: 0, sidecars: 0 };
+      }
+      return {
+        entries: names.filter((n) => n.endsWith(".md")).length,
+        sidecars: names.filter((n) => n.endsWith(".embedding")).length,
+      };
+    },
+
+    async cacheStats(): Promise<{ loaded: boolean; dirty: boolean; entries: number; cacheFile: string; cacheFileExists: boolean }> {
+      const cacheFileExists = await fs.stat(metaCachePath).then(() => true).catch(() => false);
+      return {
+        loaded: metaCacheLoaded,
+        dirty: metaCacheDirty,
+        entries: metaCache.size,
+        cacheFile: metaCachePath,
+        cacheFileExists,
+      };
     },
 
     async backup(destDir: string): Promise<{ destDir: string; files: number }> {

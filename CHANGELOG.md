@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.5.2 - fork by nz12two
+## 0.5.3
+
+- **Observability (opt-in)**: `src/observability.ts` adiciona logger estruturado (`createLogger({ logs, level })`), desligado por default.
+- **Journal diagnostics**: métricas de retrieval (`origin/trace/stats/cacheStats`) e contagem de sidecars/órfãos para suporte ao doctor.
+- **memory_doctor mais explícito**: report-first com contadores por escopo (`stale/over_limit/empty_injected/on_demand`), estado do cache do journal e stats de sidecars; aceita `full?`.
+- **README**: instrução de instalação via npm (`@nz12two/opencode-agent-memory`).
+- **Fix**: wiring do logger em `src/plugin.ts` alinhado com a API real de `observability.ts`.
+
+## 0.5.2
 
 - **Config validation is strict**: invalid/unreadable `agent-memory.json` now fails with an
   actionable error (path + cause) instead of silently falling back to defaults. Missing config
@@ -17,7 +25,7 @@
   backup/restore round-trips, legacy/minimal on-disk format reads.
 - 133 tests passing, typecheck clean, build ok.
 
-## 0.5.1 - fork by nz12two
+## 0.5.1
 
 - Consolidation markers ignore `auto-capture` entries: raw captured turns no longer
   keep the dreaming marker pending forever.
@@ -42,7 +50,7 @@
 - Auto-captured entries expire after `journal.auto_capture_ttl_days` (default 30) and are
   purged at startup; manual `journal_write` entries are never touched.
 
-## 0.4.0 - fork by nz12two (based on upstream 0.3.1)
+## 0.4.0 (based on upstream 0.3.1)
 
 - Hybrid BM25 memory search
 - Multilingual e5-small embeddings with query/passage prefixes + versioned sidecars (optional peer dep)
@@ -50,3 +58,4 @@
 - memory_archive, memory_doctor tools
 - Keyed locks for concurrent writes
 - 103 tests passing, typecheck clean
+
