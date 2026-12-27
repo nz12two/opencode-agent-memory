@@ -461,6 +461,32 @@ export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): Too
   };
 }
 
+export function MemoryHistory(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_history",
+    description: "Show append-only change history for a memory block (who/when/why/op). Report-only.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      required: ["label"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope; limit?: number };
+      const scope = (args.scope ?? "project") as MemoryScope;
+      const events = await store.getHistory(scope, args.label, args.limit ?? 20);
+      if (events.length === 0) return { content: `No history for ${scope}:${args.label}` };
+      return { content: events.map((e) => JSON.stringify(e)).join("\n") };
+    },
+  };
+}
+
 export function MemoryTransition(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
   const disableGlobal = opts?.disableGlobal === true;
   const scopeValues = disableGlobal
@@ -641,19 +667,26 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
       }
 
       let dupCandidates: Array<{a:any,b:any,score:number,reason:string}> = [];
+      let conflictCandidates: Array<{a:any,b:any,score:number,reason:string}> = [];
       try {
         dupCandidates = await store.findDuplicateBlocks(scope, { threshold: 0.82 });
         for (const c of dupCandidates.slice(0, 10)) {
           findings.push(`DUP_CANDIDATE ${c.a.scope}:${c.a.label} <-> ${c.b.scope}:${c.b.label} score=${c.score} (${c.reason})`);
         }
         if (dupCandidates.length > 10) findings.push(`... and ${dupCandidates.length - 10} more duplicate candidates`);
+        // 0.7.0: conflict/stale candidates (heuristic, report-only)
+        const mid = await store.findDuplicateBlocks(scope, { threshold: 0.55 });
+        conflictCandidates = mid.filter((c) => c.score < 0.82 && c.a.scope === c.b.scope);
+        for (const c of conflictCandidates.slice(0, 10)) {
+          findings.push(`CONFLICT_CANDIDATE ${c.a.scope}:${c.a.label} <-> ${c.b.scope}:${c.b.label} score=${c.score} (similar topic, different content; resolve with memory_transition superseded + reason/superseded_by)`);
+        }
       } catch (err) {
         findings.push(`DUP_SCAN error (${(err as Error).message})`);
       }
 
       const header =
         `memory_doctor: ${blocks.length} blocks checked ` +
-        `(active=${activeState}, archived=${archivedState}, superseded=${supersededState}, stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, dup_candidates=${dupCandidates.length}, ` +
+        `(active=${activeState}, archived=${archivedState}, superseded=${supersededState}, stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, dup_candidates=${dupCandidates.length}, conflict_candidates=${conflictCandidates.length}, ` +
         `on_demand=${onDemand}, integrity_issues=${integrityIssues.length}). Report-only, nothing written.`;
       const details = [journalStatsLine, journalCacheLine];
       return {

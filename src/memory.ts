@@ -204,6 +204,44 @@ export type MemoryWriteResult = {
 export type MemoryEdit = { oldText: string; newText: string };
 
 
+type MemoryHistoryEvent = {
+  ts: string;
+  scope: MemoryScope;
+  label: string;
+  op: "set" | "replace" | "archive" | "transition";
+  fromState?: MemoryBlockState;
+  toState?: MemoryBlockState;
+  source?: string;
+  reason?: string;
+  confidence?: number;
+  supersededBy?: string;
+  beforeChars?: number;
+  afterChars?: number;
+  beforeHash?: string;
+  afterHash?: string;
+};
+
+function hashValue(v: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < v.length; i++) { h ^= v.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+
+async function appendHistory(dir: string, event: MemoryHistoryEvent): Promise<void> {
+  try {
+    const hdir = path.join(dir, ".history");
+    await fs.mkdir(hdir, { recursive: true });
+    const file = path.join(hdir, `${normalizeLabelForPath(event.label)}.jsonl`);
+    await fs.appendFile(file, JSON.stringify(event) + "\n", "utf-8");
+  } catch {
+    // history is best-effort; never block the main write
+  }
+}
+
+function normalizeLabelForPath(label: string): string {
+  return label.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "block";
+}
+
 function normalizeDedupText(text: string): string[] {
   return text
     .toLowerCase()
@@ -239,6 +277,7 @@ export type MemoryStore = {
   backup(destDir: string, scope?: MemoryScope | "all"): Promise<{ destDir: string; files: number }>;
   restore(srcDir: string, scope?: MemoryScope | "all"): Promise<{ srcDir: string; files: number }>;
   findDuplicateBlocks(scope: MemoryScope | "all", opts?: { threshold?: number }): Promise<DuplicateCandidate[]>;
+  getHistory(scope: MemoryScope, label: string, limit?: number): Promise<MemoryHistoryEvent[]>;
   getBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
   setBlock(
     scope: MemoryScope,
@@ -566,6 +605,24 @@ export function createMemoryStore(
       return stableSortBlocks(blocks)
     },
 
+    async getHistory(scope, label, limit = 20) {
+      assertGlobalAllowed(scope);
+      const safeLabel = validateLabel(label);
+      const dir = scopeDir(projectDirectory, scope);
+      const file = path.join(dir, ".history", `${normalizeLabelForPath(safeLabel)}.jsonl`);
+      try {
+        const raw = await fs.readFile(file, "utf-8");
+        const lines = raw.trim().split(/\r?\n/).filter(Boolean);
+        const events: MemoryHistoryEvent[] = [];
+        for (const line of lines.slice(-Math.max(1, limit))) {
+          try { events.push(JSON.parse(line) as MemoryHistoryEvent); } catch {}
+        }
+        return events;
+      } catch {
+        return [];
+      }
+    },
+
     async findDuplicateBlocks(scope, opts) {
       const threshold = typeof opts?.threshold === "number" ? opts.threshold : 0.82;
       const blocks = (await this.listBlocks(scope)).filter((b) => b.state !== "archived");
@@ -679,6 +736,15 @@ export function createMemoryStore(
           lastUsedAt: existing?.lastUsedAt,
           supersededBy: opts?.supersededBy ?? existing?.supersededBy,
           stateReason: opts?.stateReason ?? existing?.stateReason,
+        });
+        await appendHistory(scopeDir(projectDirectory, scope), {
+          ts: nowIso, scope, label: safeLabel, op: "set",
+          fromState: existing?.state, toState: nextState,
+          source: opts?.source ?? existing?.source,
+          confidence: opts?.confidence ?? existing?.confidence,
+          beforeChars: existing?.value.length, afterChars: value.length,
+          beforeHash: existing ? hashValue(existing.value) : undefined,
+          afterHash: hashValue(value),
         });
 
         return {
@@ -888,6 +954,7 @@ export function createMemoryStore(
           if (path.resolve(sourcePath) !== path.resolve(targetPath)) {
             await fs.rename(sourcePath, targetPath);
           }
+          await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "archive", fromState: block.state, toState: "archived", source: opts?.source ?? block.source, reason: opts?.reason ?? "archived", supersededBy: opts?.supersededBy ?? block.supersededBy, beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value) });
           return { scope, label: block.label, state: "archived" as const, archivedPath: targetPath };
         }
 
@@ -920,6 +987,7 @@ export function createMemoryStore(
           stateReason: opts?.reason ?? (state === "superseded" ? "superseded" : undefined),
         });
 
+        await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "transition", fromState: block.state, toState: state, source: opts?.source ?? block.source, reason: opts?.reason, supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined), beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value) });
         return { scope, label: block.label, state };
       });
     },

@@ -460,11 +460,30 @@ describe("store", () => {
     const first = dups[0]!;
     expect(first.score).toBeGreaterThanOrEqual(0.8);
     const labels = [first.a.label, first.b.label].sort();
+    expect(labels).toEqual(["alpha", "alpha-copy"]);
 
     // no auto-delete: both blocks still exist
     const a = await store.getBlock("project", "alpha");
     const b = await store.getBlock("project", "alpha-copy");
     expect(a.value.length).toBeGreaterThan(0);
     expect(b.value.length).toBeGreaterThan(0);
+  });
+
+  test("0.7.0 change history records who/when/why/op", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.setBlock("project", "hist", "v1", { source: "user" });
+    await store.setBlock("project", "hist", "v2", { source: "agent" });
+    await store.transitionBlock("project", "hist", "superseded", { reason: "replaced", supersededBy: "hist2", source: "agent" });
+
+    const h = await (store as any).getHistory("project", "hist", 10);
+    expect(h.length).toBe(3);
+    expect(h[0].op).toBe("set");
+    expect(h[0].source).toBe("user");
+    expect(h[1].op).toBe("set");
+    expect(h[1].beforeHash).toBeTruthy();
+    expect(h[2].op).toBe("transition");
+    expect(h[2].toState).toBe("superseded");
+    expect(h[2].reason).toBe("replaced");
+    expect(h[2].supersededBy).toBe("hist2");
   });
 });

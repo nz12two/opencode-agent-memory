@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- **Change history**: log append-only por bloco (`.history/<label>.jsonl`) em set/transition/archive (who/when/why/op, hashes/chars). Nova tool `memory_history`.
+- **Stale/conflict candidates (heurístico, report-only)**: doctor marca `CONFLICT_CANDIDATE` para overlap médio (mesmo escopo, conteúdo diferente) e mantém stale por idade; resolução é explícita via `memory_transition superseded` com reason/superseded_by.
+- **Sem auto-resolução**: nada é deletado/mesclado automaticamente.
+
 ## 0.6.1
 
 - **Near-duplicate detection**: `similarityScore` + `findDuplicateBlocks` (token Jaccard) para sugerir blocos com alto overlap.
