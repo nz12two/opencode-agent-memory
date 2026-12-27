@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- **Optimization/observability**: budget de contexto no `memory_search` (`max_chars`) e ranking por metadados para reduzir ruído; benchmark simples em `scratchpad/opencode-agent-memory/bench.ts`.
+
 ## 0.9.0
 
 - **Experience/learning (mínimo explícito)**: tool `memory_promote` para promover lição comprovada para bloco com proveniência/confiança (sem promoção automática).
