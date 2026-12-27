@@ -69,7 +69,7 @@ jobs:
           with open(out, 'a') as f:
               if not pick:
                   f.write('due=false\n')
-                  print('No due release (today=' + today + ')')
+                  print('No due release (now=' + now + ')')
               else:
                   f.write('due=true\n')
                   f.write('version=' + pick['version'] + '\n')
