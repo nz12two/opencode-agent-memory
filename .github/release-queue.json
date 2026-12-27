@@ -18,7 +18,7 @@
   {
     "version": "0.6.1",
     "tag": "v0.6.1",
-    "commit": "941066c",
+    "commit": "8422a07",
     "publish_at": "",
     "status": "pending",
     "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação"
@@ -26,7 +26,7 @@
   {
     "version": "0.7.0",
     "tag": "v0.7.0",
-    "commit": "af37a32",
+    "commit": "6985fbd",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory intelligence: contradição/stale, histórico de mudança, resolução de conflito"
@@ -34,7 +34,7 @@
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
-    "commit": "024445e",
+    "commit": "4a64f42",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory decay: relevância temporal+uso, reavaliação, archive só sugerido"
@@ -42,7 +42,7 @@
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "4ddaa73",
+    "commit": "93bd119",
     "publish_at": "",
     "status": "pending",
     "notes": "Context engine: retrieval intent/project-aware, ranking BM25+embeddings+metadados, budget de contexto"
@@ -50,7 +50,7 @@
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "ed91cab",
+    "commit": "47de495",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
@@ -58,7 +58,7 @@
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "3bd0a0c",
+    "commit": "c7c4a10",
     "publish_at": "",
     "status": "pending",
     "notes": "Experience & learning: reflexão sobre episódios, promoção de lições, consolidação stingy"
@@ -66,7 +66,7 @@
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "983e4c8",
+    "commit": "a53997b",
     "publish_at": "",
     "status": "pending",
     "notes": "Optimization: perf/custo de tokens, cache/invalidação, benchmarks, matriz compat OpenCode/Bun/Node"
@@ -74,7 +74,7 @@
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "0712fe8",
+    "commit": "c39a8de",
     "publish_at": "",
     "status": "pending",
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
@@ -82,8 +82,8 @@
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "",
-    "publish_at": "",
+    "commit": "f6200fb",
+    "publish_at": "2026-12-27T16:30:01Z",
     "status": "pending",
     "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
   }
