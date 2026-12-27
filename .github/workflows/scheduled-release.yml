@@ -111,13 +111,29 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, skipping creation."
           else
-            gh release create "$TAG" \
-              --target "$COMMIT" \
-              --title "$TAG" \
-              --notes-file "$NOTES_FILE"
-            echo "Release $TAG created."
+            # garante a tag (git push de tag funciona com contents:write; gh release create pode dar 403 no GITHUB_TOKEN)
+            if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              git tag "$TAG" "$COMMIT"
+              git push origin "refs/tags/$TAG"
+            fi
+            if ! gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"; then
+              echo "::warning::gh release create falhou (provavel 403 do GITHUB_TOKEN). Tag existe; npm publish sera disparado via workflow_dispatch."
+            else
+              echo "Release $TAG created."
+            fi
           fi
 
+
+      - name: Trigger npm publish workflow (uses main workflow, not tag commit)
+        if: steps.pick.outputs.due == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml -R "$GITHUB_REPOSITORY" -f tag="$TAG"
+          echo "Dispatched release.yml for $TAG"
 
       - name: Mark queue item as done
         if: steps.pick.outputs.due == 'true'
