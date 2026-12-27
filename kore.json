@@ -1,0 +1,8 @@
+{
+  "name": "OpenCode Agent Memory",
+  "version": "0.5.1",
+  "id": "opencode-agent-memory",
+  "branch": "main",
+  "description": "Plugin de memória persistente para OpenCode (fork). Blocos editáveis estilo Letta + journal append-only com busca híbrida BM25, consolidação, memory doctor e embeddings multilíngues entre sessões.",
+  "repository": "https://github.com/nz12two/opencode-agent-memory"
+}
