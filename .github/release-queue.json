@@ -42,7 +42,7 @@
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "",
+    "commit": "4ddaa73",
     "publish_at": "",
     "status": "pending",
     "notes": "Context engine: retrieval intent/project-aware, ranking BM25+embeddings+metadados, budget de contexto"
