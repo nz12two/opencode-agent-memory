@@ -486,6 +486,39 @@ export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): Too
   };
 }
 
+export function MemoryPromote(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_promote",
+    description:
+      "Promote a proven lesson into a memory block (explicit, evidence-backed). " +
+      "Writes/updates a block with source/confidence provenance. No automatic promotion.",
+    input: {
+      type: "object",
+      properties: {
+        label: labelSchema,
+        scope: { type: "string", enum: [...scopeValues] },
+        value: { type: "string" },
+        source: { type: "string", description: "Provenance (e.g. journal:..., user, agent)." },
+        confidence: { type: "number", minimum: 0, maximum: 1 },
+        reason: { type: "string", description: "Why this lesson is durable." },
+      },
+      required: ["label", "value", "source"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { label: string; scope?: MemoryScope; value: string; source: string; confidence?: number; reason?: string };
+      const scope = (args.scope ?? "project") as MemoryScope;
+      const existing = await store.getBlock(scope, args.label).catch(() => null);
+      const next = existing ? (existing.value + "\n\n- " + args.value) : ("- " + args.value);
+      const res = await store.setBlock(scope, args.label, next, { source: args.source, confidence: args.confidence, state: "active" });
+      const msg = args.reason ? ` reason=${args.reason}` : "";
+      return { content: `Promoted lesson into ${res.scope}:${res.label} (chars=${res.chars}/${res.limit}, source=${args.source}${msg}).` };
+    },
+  };
+}
+
 export function MemoryRelated(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
   const disableGlobal = opts?.disableGlobal === true;
   const scopeValues = disableGlobal ? (["all", "project"] as const) : (["all", "global", "project"] as const);

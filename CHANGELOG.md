@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- **Experience/learning (mínimo explícito)**: tool `memory_promote` para promover lição comprovada para bloco com proveniência/confiança (sem promoção automática).
+
 ## 0.8.1
 
 - **Memory graph (optional/rebuildable)**: tool `memory_related` para lookup de blocos relacionados por overlap de conteúdo (sem auto-link destrutivo).
