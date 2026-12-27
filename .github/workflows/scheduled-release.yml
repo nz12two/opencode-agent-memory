@@ -2,7 +2,7 @@ name: scheduled-release
 
 on:
   schedule:
-    - cron: "0 13 * * *" # daily 13:00 UTC; publica o que venceu na fila
+    - cron: "0 * * * *" # hourly; publica o primeiro item pending cujo publish_at (UTC) ja venceu
   workflow_dispatch:
     inputs:
       force_version:
@@ -36,14 +36,22 @@ jobs:
             echo "No release-queue.json"
             exit 0
           fi
-          TODAY=$(date -u +%F)
-          export TODAY FORCE_VERSION QUEUE
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          export NOW FORCE_VERSION QUEUE
           python3 - <<'PY'
           import json, os
           qpath = os.environ['QUEUE']
-          today = os.environ['TODAY']
+          now = os.environ['NOW']
           force = os.environ.get('FORCE_VERSION','').strip()
           q = json.load(open(qpath))
+          def norm(s):
+              s = (s or '').strip()
+              if not s:
+                  return ''
+              # accept date-only (YYYY-MM-DD) as due at 00:00:00Z
+              if len(s) == 10:
+                  return s + 'T00:00:00Z'
+              return s.replace(' ', 'T')
           pick = None
           for item in q:
               if item.get('status') != 'pending':
@@ -53,8 +61,8 @@ jobs:
                       pick = item
                       break
               else:
-                  d = (item.get('publish_at') or '').strip()
-                  if d and d <= today:
+                  d = norm(item.get('publish_at'))
+                  if d and d <= now:
                       pick = item
                       break
           out = os.environ['GITHUB_OUTPUT']
