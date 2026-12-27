@@ -640,9 +640,20 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
         }
       }
 
+      let dupCandidates: Array<{a:any,b:any,score:number,reason:string}> = [];
+      try {
+        dupCandidates = await store.findDuplicateBlocks(scope, { threshold: 0.82 });
+        for (const c of dupCandidates.slice(0, 10)) {
+          findings.push(`DUP_CANDIDATE ${c.a.scope}:${c.a.label} <-> ${c.b.scope}:${c.b.label} score=${c.score} (${c.reason})`);
+        }
+        if (dupCandidates.length > 10) findings.push(`... and ${dupCandidates.length - 10} more duplicate candidates`);
+      } catch (err) {
+        findings.push(`DUP_SCAN error (${(err as Error).message})`);
+      }
+
       const header =
         `memory_doctor: ${blocks.length} blocks checked ` +
-        `(active=${activeState}, archived=${archivedState}, superseded=${supersededState}, stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, ` +
+        `(active=${activeState}, archived=${archivedState}, superseded=${supersededState}, stale=${stale}, over_limit=${overLimit}, empty_injected=${emptyInjected}, duplicates=${duplicates.length}, dup_candidates=${dupCandidates.length}, ` +
         `on_demand=${onDemand}, integrity_issues=${integrityIssues.length}). Report-only, nothing written.`;
       const details = [journalStatsLine, journalCacheLine];
       return {
@@ -867,3 +878,4 @@ export function JournalSearch(store: JournalStore): ToolInfo {
     },
   };
 }
+

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- **Near-duplicate detection**: `similarityScore` + `findDuplicateBlocks` (token Jaccard) para sugerir blocos com alto overlap.
+- **Doctor**: reporta `DUP_CANDIDATE` (report-only, nunca auto-delete) com score e razão.
+- **Consolidation flow**: sugestões apenas; merge/arquivamento fica em ação explícita (memory_set/replace/transition), preservando proveniência.
+
 ## 0.6.0
 
 - **Memory lifecycle metadata**: blocos ganham `state`, `created/updated_at`, `source`, `confidence`, `use_count`, `last_used`, `superseded_by`, `state_reason` (backward-compatible: defaults na leitura; sem migration destrutiva).

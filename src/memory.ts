@@ -203,12 +203,42 @@ export type MemoryWriteResult = {
 
 export type MemoryEdit = { oldText: string; newText: string };
 
+
+function normalizeDedupText(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s_-]+/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+}
+
+export function similarityScore(a: string, b: string): number {
+  const ta = new Set(normalizeDedupText(a));
+  const tb = new Set(normalizeDedupText(b));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  const union = ta.size + tb.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
+export type DuplicateCandidate = {
+  a: { scope: MemoryScope; label: string };
+  b: { scope: MemoryScope; label: string };
+  score: number;
+  reason: string;
+};
+
 export type MemoryStore = {
   ensureSeed(): Promise<void>;
   listBlocks(scope: MemoryScope | "all"): Promise<MemoryBlock[]>;
   scanIntegrity(scope: MemoryScope | "all"): Promise<string[]>;
   backup(destDir: string, scope?: MemoryScope | "all"): Promise<{ destDir: string; files: number }>;
   restore(srcDir: string, scope?: MemoryScope | "all"): Promise<{ srcDir: string; files: number }>;
+  findDuplicateBlocks(scope: MemoryScope | "all", opts?: { threshold?: number }): Promise<DuplicateCandidate[]>;
   getBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
   setBlock(
     scope: MemoryScope,
@@ -534,6 +564,34 @@ export function createMemoryStore(
       }
 
       return stableSortBlocks(blocks)
+    },
+
+    async findDuplicateBlocks(scope, opts) {
+      const threshold = typeof opts?.threshold === "number" ? opts.threshold : 0.82;
+      const blocks = (await this.listBlocks(scope)).filter((b) => b.state !== "archived");
+      const out: DuplicateCandidate[] = [];
+      for (let i = 0; i < blocks.length; i++) {
+        for (let j = i + 1; j < blocks.length; j++) {
+          const a = blocks[i];
+          const b = blocks[j];
+          if (!a || !b) continue;
+          // never suggest cross-scope destructive action; still report
+          const score = similarityScore(a.value, b.value);
+          if (score < threshold) continue;
+          const sameScope = a.scope === b.scope;
+          const reason = sameScope
+            ? "high content overlap in same scope (suggest review/merge; keep provenance)"
+            : "high content overlap across scopes (suggest review; do not auto-delete)";
+          out.push({
+            a: { scope: a.scope, label: a.label },
+            b: { scope: b.scope, label: b.label },
+            score: Math.round(score * 1000) / 1000,
+            reason,
+          });
+        }
+      }
+      out.sort((x, y) => y.score - x.score);
+      return out;
     },
 
     async getBlock(scope, label) {

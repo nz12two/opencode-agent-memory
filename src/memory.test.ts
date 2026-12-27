@@ -448,4 +448,23 @@ describe("store", () => {
     expect((after.extraFrontmatter as any).custom_tag).toBe("keep-me");
     expect(after.value).toBe("body");
   });
+
+  test("0.6.1 near-duplicate detection reports suggestions (no auto-delete)", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.setBlock("project", "alpha", "We use Bun for build and test. Prefer bun test and bun run typecheck.");
+    await store.setBlock("project", "alpha-copy", "We use Bun for build and test. Prefer bun test and bun run typecheck.");
+    await store.setBlock("project", "beta", "Completely different topic about gardening and tomatoes.");
+
+    const dups = await store.findDuplicateBlocks("project", { threshold: 0.8 });
+    expect(dups.length).toBeGreaterThanOrEqual(1);
+    const first = dups[0]!;
+    expect(first.score).toBeGreaterThanOrEqual(0.8);
+    const labels = [first.a.label, first.b.label].sort();
+
+    // no auto-delete: both blocks still exist
+    const a = await store.getBlock("project", "alpha");
+    const b = await store.getBlock("project", "alpha-copy");
+    expect(a.value.length).toBeGreaterThan(0);
+    expect(b.value.length).toBeGreaterThan(0);
+  });
 });
