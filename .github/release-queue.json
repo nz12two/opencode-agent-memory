@@ -50,7 +50,7 @@
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "",
+    "commit": "ed91cab",
     "publish_at": "",
     "status": "pending",
     "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
