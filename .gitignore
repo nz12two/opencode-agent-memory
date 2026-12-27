@@ -3,3 +3,7 @@ dist/
 .DS_Store
 .amp/portals/*
 .amp/runtime/
+
+# local-only benchmark (not for public)
+BENCHMARKS.md
+

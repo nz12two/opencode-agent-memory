@@ -11,6 +11,7 @@ import {
   createJournalStore,
   loadConfig,
 } from "./journal";
+import { createLogger } from "./observability";
 import { createMemoryStore, resolveProjectRoot } from "./memory";
 import { renderMemoryBlocks } from "./prompt";
 import { redactSecrets } from "./redact";
@@ -28,6 +29,11 @@ import {
   MemoryReplace,
   MemorySearch,
   MemorySet,
+  MemoryTransition,
+  MemoryHistory,
+  MemoryRollback,
+  MemoryRelated,
+  MemoryPromote,
 } from "./tools";
 import type { JournalContext } from "./tools";
 
@@ -91,7 +97,20 @@ const MemoryPlugin = Plugin.define({
           MemoryOversized(store, { disableGlobal }),
           MemorySearch(store, { disableGlobal }),
           MemoryArchive(store, { disableGlobal }),
-          MemoryDoctor(store, { disableGlobal, scanJournalIntegrity: async () => (journalStore ? journalStore.scanIntegrity() : []) }),
+          MemoryTransition(store, { disableGlobal }),
+          MemoryHistory(store, { disableGlobal }),
+          MemoryRollback(store, { disableGlobal }),
+          MemoryRelated(store, { disableGlobal }),
+          MemoryPromote(store, { disableGlobal }),
+          MemoryDoctor(store, {
+            disableGlobal,
+            scanJournalIntegrity: async () => (journalStore ? journalStore.scanIntegrity() : []),
+            journalCacheStats: async () =>
+              journalStore
+                ? journalStore.cacheStats()
+                : { loaded: false, dirty: false, entries: 0, cacheFile: "(journal disabled)", cacheFileExists: false },
+            journalStats: async () => (journalStore ? journalStore.stats() : { entries: 0, sidecars: 0 }),
+          }),
         ]
       : [];
     let journalSystemNote = "";
@@ -99,7 +118,11 @@ const MemoryPlugin = Plugin.define({
 
     if (journalEnabled) {
       void generateEmbedding("warmup").catch(() => {});
-      journalStore = createJournalStore();
+      const obs = createLogger({
+        logs: config.observability?.logs === true,
+        level: config.observability?.level,
+      });
+      journalStore = createJournalStore(undefined, { log: obs });
       tools.push(
         JournalWrite(journalStore, journalCtx),
         JournalRead(journalStore),

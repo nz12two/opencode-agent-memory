@@ -1,11 +1,10 @@
-# opencode-agent-memory (fork)
+# opencode-agent-memory
 
 Letta-style editable memory blocks + append-only journal for [OpenCode](https://opencode.ai).
 Your agent keeps small, human-editable markdown blocks in context on every session, and can
 search past episodes (journal) on demand.
 
-> Fork of [joshuadavidthomas/opencode-agent-memory](https://github.com/joshuadavidthomas/opencode-agent-memory)
-> v0.3.1 (MIT, Josh Thomas), maintained by nz12two. Original LICENSE and attribution preserved.
+Maintained by nz12two.
 
 ## For AI agents — read this first
 
@@ -83,9 +82,9 @@ below — that block is written to be copied verbatim.
 | Weak search ranking | Embeddings not installed — BM25 fallback is active | Expected. Enable embeddings only if the human wants semantic search |
 | Duplicate blocks about the same fact | Wrote without searching first | `memory_search` before every write; merge with `memory_replace`, retire the spare with `memory_archive` |
 
-## What this fork adds over upstream 0.3.1
+## Features
 
-- **Hybrid memory search** — BM25 ranking blended with the upstream score (tokenized, accent-aware),
+- **Hybrid memory search** - BM25 ranking blended with the base score (tokenized, accent-aware),
   instead of plain overlap.
 - **Multilingual embeddings** — `Xenova/multilingual-e5-small` (100 languages, PT included) with
   asymmetric `query:`/`passage:` prefixes and versioned sidecars. Optional: see below.
@@ -174,7 +173,25 @@ Memory:
 - Never narrate what you stored. Just use it.
 ```
 
-## Install
+## Install (user, via npm)
+
+Ask your agent to do this (or do it manually):
+
+1. Open `~/.config/opencode/opencode.jsonc`
+2. In `"plugin"`, add:
+   `"@nz12two/opencode-agent-memory@latest"`
+3. Save and restart OpenCode.
+
+OpenCode resolves the npm package on restart. To pin a version, use
+`"@nz12two/opencode-agent-memory@0.5.2"` instead of `@latest`.
+
+### Update
+
+- On `@latest`: restart OpenCode (re-resolves). If it sticks on an old version, clear the bun/OpenCode package cache and reopen.
+- On a pinned version: bump the version number and restart.
+- Publishing to npm makes the version available; users only get it when their client resolves again (not an instant push).
+
+## Install (dev / local clone)
 
 ```bash
 git clone https://github.com/nz12two/opencode-agent-memory.git
@@ -253,4 +270,4 @@ compact it with `memory_replace` or raise the limit deliberately.
 
 ## License
 
-MIT - see `LICENSE`. Upstream copyright: Josh Thomas. Fork modifications: nz12two.
+MIT - see `LICENSE`.
