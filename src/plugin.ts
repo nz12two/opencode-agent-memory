@@ -91,7 +91,7 @@ const MemoryPlugin = Plugin.define({
           MemoryOversized(store, { disableGlobal }),
           MemorySearch(store, { disableGlobal }),
           MemoryArchive(store, { disableGlobal }),
-          MemoryDoctor(store, { disableGlobal }),
+          MemoryDoctor(store, { disableGlobal, scanJournalIntegrity: async () => (journalStore ? journalStore.scanIntegrity() : []) }),
         ]
       : [];
     let journalSystemNote = "";

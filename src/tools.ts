@@ -13,6 +13,7 @@ import type {
 
 export type MemoryToolOptions = {
   disableGlobal?: boolean;
+  scanJournalIntegrity?: () => Promise<string[]>;
 };
 
 const labelSchema = {
@@ -498,13 +499,32 @@ export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): Tool
       }
 
       const onDemand = blocks.filter((block) => !block.inject).length;
+      // --- integrity: broken/unreadable block files and orphan temp files ---
+      let integrityIssues: string[] = [];
+      try {
+        integrityIssues = await store.scanIntegrity(scope);
+      } catch (err) {
+        integrityIssues = [`integrity scan failed: ${(err as Error).message}`];
+      }
+      if (opts?.scanJournalIntegrity) {
+        try {
+          const journalIssues = await opts.scanJournalIntegrity();
+          integrityIssues.push(...journalIssues);
+        } catch (err) {
+          integrityIssues.push(`journal integrity scan failed: ${(err as Error).message}`);
+        }
+      }
+      for (const issue of integrityIssues) {
+        findings.push(`[integrity] ${issue}`);
+      }
+
       const header =
         `memory_doctor: ${blocks.length} blocks checked ` +
-        `(${onDemand} on-demand inject=false — by design, not a finding). Report-only, nothing written.`;
+        `(${onDemand} on-demand inject=false - by design, not a finding), integrity issues=${integrityIssues.length}. Report-only, nothing written.`;
       return {
         content: findings.length > 0
           ? `${header}\n\n${findings.join("\n")}`
-          : `${header}\n\nNo findings: nothing stale, over-limit, empty, or duplicated.`,
+          : `${header}\n\nNo findings: nothing stale, over-limit, empty, duplicated, or corrupt.`,
       };
     },
   };

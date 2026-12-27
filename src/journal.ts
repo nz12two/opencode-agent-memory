@@ -16,7 +16,6 @@ const TagSchema = z.looseObject({
 });
 
 const ConfigSchema = z.looseObject({
-  // Invalid opt-in journal settings must not discard memory isolation.
   journal: z
     .looseObject({
       enabled: z.boolean().optional(),
@@ -26,8 +25,7 @@ const ConfigSchema = z.looseObject({
       auto_capture_ttl_days: z.number().int().positive().optional(),
       tags: z.array(TagSchema).optional(),
     })
-    .optional()
-    .catch(undefined),
+    .optional(),
   memory: z
     .looseObject({
       enabled: z.boolean().optional(),
@@ -44,24 +42,35 @@ export async function loadConfig(
 ): Promise<AgentMemoryConfig> {
   const dir = configDir ?? path.join(os.homedir(), ".config", "opencode");
   const configPath = path.join(dir, "agent-memory.json");
-  let config: unknown;
+  let raw: string;
   try {
-    const raw = await fs.readFile(configPath, "utf-8");
-    config = z.looseObject({}).parse(JSON.parse(raw));
+    raw = await fs.readFile(configPath, "utf-8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      warn?.(`Ignoring unreadable or invalid config at ${configPath}; using defaults with global memory enabled.`);
-    }
-    return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    const msg = `Cannot read config at ${configPath}: ${(error as Error).message}`;
+    if (warn) warn(msg);
+    throw new Error(msg, { cause: error });
   }
 
-  // Keep memory validation outside the legacy file/object fallback above.
+  let config: unknown;
+  try {
+    config = JSON.parse(raw);
+  } catch (error) {
+    const msg = `Invalid JSON in config ${configPath}: ${(error as Error).message}`;
+    if (warn) warn(msg);
+    throw new Error(msg, { cause: error });
+  }
+  if (config === null || typeof config !== "object" || Array.isArray(config)) {
+    const msg = `Invalid config at ${configPath}: expected a JSON object`;
+    if (warn) warn(msg);
+    throw new Error(msg);
+  }
+
   const parsed = ConfigSchema.safeParse(config);
   if (!parsed.success) {
-    throw new Error(
-      `Invalid memory settings in ${configPath}: ${parsed.error.message}`,
-      { cause: parsed.error },
-    );
+    const msg = `Invalid config at ${configPath}: ${parsed.error.message}`;
+    if (warn) warn(msg);
+    throw new Error(msg, { cause: parsed.error });
   }
   return parsed.data;
 }
@@ -376,6 +385,13 @@ export type JournalStore = {
     limit?: number;
     offset?: number;
   }): Promise<{ entries: JournalEntry[]; total: number; allTags: string[] }>;
+
+  // Report-only integrity scan: broken/unreadable entries and orphan temp files.
+  scanIntegrity(): Promise<string[]>;
+
+  // Local backup/restore (reversible). Copies journal dir to/from destDir.
+  backup(destDir: string): Promise<{ destDir: string; files: number }>;
+  restore(srcDir: string): Promise<{ srcDir: string; files: number }>;
 };
 
 export function createJournalStore(configDir?: string): JournalStore {
@@ -1039,6 +1055,72 @@ export function createJournalStore(configDir?: string): JournalStore {
         total,
         allTags: Array.from(tagSet).sort(),
       };
+    },
+
+    async scanIntegrity(): Promise<string[]> {
+      const issues: string[] = [];
+      let dirEntries: import("node:fs").Dirent[] = [];
+      try {
+        dirEntries = await fs.readdir(journalDir, { withFileTypes: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return issues;
+        return [`unreadable journal dir: ${journalDir} (${(err as Error).message})`];
+      }
+      for (const entry of dirEntries) {
+        if (!entry.isFile()) continue;
+        const full = path.join(journalDir, entry.name);
+        if (entry.name.endsWith(".tmp")) {
+          issues.push(`orphan temp file: ${full}`);
+          continue;
+        }
+        if (!entry.name.endsWith(".md")) continue;
+        try {
+          await readEntryFile(full);
+        } catch (err) {
+          issues.push(`invalid journal entry: ${full} (${(err as Error).message})`);
+        }
+      }
+      return issues;
+    },
+
+    async backup(destDir: string): Promise<{ destDir: string; files: number }> {
+      const dirExists = await fs.stat(journalDir).then(() => true).catch(() => false);
+      if (!dirExists) {
+        await fs.mkdir(destDir, { recursive: true });
+        return { destDir, files: 0 };
+      }
+      await fs.mkdir(destDir, { recursive: true });
+      await fs.cp(journalDir, destDir, { recursive: true, force: true, filter: (p) => !p.endsWith(".tmp") });
+      let files = 0;
+      const entries = await fs.readdir(destDir).catch(() => [] as string[]);
+      for (const e of entries) if (e.endsWith(".md")) files++;
+      return { destDir, files };
+    },
+
+    async restore(srcDir: string): Promise<{ srcDir: string; files: number }> {
+      const srcExists = await fs.stat(srcDir).then(() => true).catch(() => false);
+      if (!srcExists) throw new Error(`Backup source does not exist: ${srcDir}`);
+      await fs.mkdir(journalDir, { recursive: true });
+      // restore = make destination match backup (reversible): remove md/cache files not in backup
+      const backupNames = new Set((await fs.readdir(srcDir).catch(() => [] as string[])).filter((e) => e.endsWith(".md")));
+      const current = await fs.readdir(journalDir).catch(() => [] as string[]);
+      for (const name of current) {
+        if (name.endsWith(".md") && !backupNames.has(name)) {
+          await fs.rm(path.join(journalDir, name), { force: true });
+        }
+        if (name === "meta-cache.json") {
+          await fs.rm(path.join(journalDir, name), { force: true });
+        }
+      }
+      await fs.cp(srcDir, journalDir, { recursive: true, force: true });
+      // reset in-memory cache so next read reflects restored state
+      metaCache.clear();
+      metaCacheDirty = false;
+      metaCacheLoaded = false;
+      let files = 0;
+      const entries = await fs.readdir(journalDir).catch(() => [] as string[]);
+      for (const e of entries) if (e.endsWith(".md")) files++;
+      return { srcDir, files };
     },
   };
 }

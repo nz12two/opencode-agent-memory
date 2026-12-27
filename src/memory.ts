@@ -148,6 +148,9 @@ export type MemoryEdit = { oldText: string; newText: string };
 export type MemoryStore = {
   ensureSeed(): Promise<void>;
   listBlocks(scope: MemoryScope | "all"): Promise<MemoryBlock[]>;
+  scanIntegrity(scope: MemoryScope | "all"): Promise<string[]>;
+  backup(destDir: string, scope?: MemoryScope | "all"): Promise<{ destDir: string; files: number }>;
+  restore(srcDir: string, scope?: MemoryScope | "all"): Promise<{ srcDir: string; files: number }>;
   getBlock(scope: MemoryScope, label: string): Promise<MemoryBlock>;
   setBlock(
     scope: MemoryScope,
@@ -301,6 +304,119 @@ export function createMemoryStore(
           value: "",
         });
       }
+    },
+
+    async scanIntegrity(scope) {
+      let scopes: MemoryScope[];
+      if (scope === "all") {
+        scopes = disableGlobal ? ["project"] : ["global", "project"];
+      } else {
+        if (disableGlobal && scope === "global") return [];
+        scopes = [scope];
+      }
+      const issues: string[] = [];
+      for (const s of scopes) {
+        const dir = scopeDir(projectDirectory, s);
+        if (!(await exists(dir))) continue;
+        let entries: import("node:fs").Dirent[] = [];
+        try {
+          entries = await fs.readdir(dir, { withFileTypes: true });
+        } catch (err) {
+          issues.push(`unreadable dir: ${dir} (${(err as Error).message})`);
+          continue;
+        }
+        const checkFile = async (filePath: string) => {
+          if (filePath.endsWith(".tmp")) {
+            issues.push(`orphan temp file: ${filePath}`);
+            return;
+          }
+          if (!filePath.endsWith(".md")) return;
+          try {
+            await readBlockFile(s, filePath);
+          } catch (err) {
+            issues.push(`invalid block: ${filePath} (${(err as Error).message})`);
+          }
+        };
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          if (entry.isFile()) {
+            await checkFile(full);
+            continue;
+          }
+          if (entry.isDirectory() && !entry.name.startsWith(".")) {
+            try {
+              const subEntries = await fs.readdir(full, { withFileTypes: true });
+              for (const se of subEntries) {
+                if (se.isFile()) await checkFile(path.join(full, se.name));
+              }
+            } catch (err) {
+              issues.push(`unreadable dir: ${full} (${(err as Error).message})`);
+            }
+          }
+        }
+      }
+      return issues;
+    },
+
+    async backup(destDir: string, scope: MemoryScope | "all" = "all") {
+      let scopes: MemoryScope[];
+      if (scope === "all") scopes = disableGlobal ? ["project"] : ["global", "project"];
+      else scopes = disableGlobal && scope === "global" ? [] : [scope];
+      let files = 0;
+      for (const s of scopes) {
+        const src = scopeDir(projectDirectory, s);
+        if (!(await exists(src))) continue;
+        const dst = path.join(destDir, s);
+        await fs.mkdir(dst, { recursive: true });
+        await fs.cp(src, dst, { recursive: true, force: true, filter: (p) => !p.endsWith(".tmp") });
+        // count .md files copied
+        const countMd = async (dir: string): Promise<number> => {
+          let n = 0;
+          let entries: import("node:fs").Dirent[] = [];
+          try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return 0; }
+          for (const e of entries) {
+            const full = path.join(dir, e.name);
+            if (e.isDirectory()) n += await countMd(full);
+            else if (e.isFile() && e.name.endsWith(".md")) n++;
+          }
+          return n;
+        };
+        files += await countMd(dst);
+      }
+      return { destDir, files };
+    },
+
+    async restore(srcDir: string, scope: MemoryScope | "all" = "all") {
+      let scopes: MemoryScope[];
+      if (scope === "all") scopes = disableGlobal ? ["project"] : ["global", "project"];
+      else scopes = disableGlobal && scope === "global" ? [] : [scope];
+      let files = 0;
+      for (const s of scopes) {
+        const src = path.join(srcDir, s);
+        if (!(await exists(src))) continue;
+        const dst = scopeDir(projectDirectory, s);
+        await fs.mkdir(dst, { recursive: true });
+        // restore exact .md state: remove dst md files not present in backup
+        const listMd = async (dir: string, base = dir): Promise<Set<string>> => {
+          const out = new Set<string>();
+          let entries: import("node:fs").Dirent[] = [];
+          try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return out; }
+          for (const e of entries) {
+            const full = path.join(dir, e.name);
+            if (e.isDirectory()) { for (const x of await listMd(full, base)) out.add(x); }
+            else if (e.isFile() && e.name.endsWith(".md")) out.add(path.relative(base, full));
+          }
+          return out;
+        };
+        const backupSet = await listMd(src);
+        const dstSet = await listMd(dst);
+        for (const rel of dstSet) {
+          if (!backupSet.has(rel)) await fs.rm(path.join(dst, rel), { force: true });
+        }
+        await fs.cp(src, dst, { recursive: true, force: true });
+        files += backupSet.size;
+      }
+      return { srcDir, files };
     },
 
     async listBlocks(scope) {

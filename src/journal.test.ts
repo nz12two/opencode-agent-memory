@@ -60,13 +60,13 @@ describe("loadConfig", () => {
     "null",
     "[]",
     '"not an object"',
-  ])("warns and uses defaults for malformed or non-object config: %s", async (raw) => {
+  ])("rejects malformed or non-object config: %s", async (raw) => {
     const dir = await mkTmpDir();
     try {
       await fs.writeFile(path.join(dir, "agent-memory.json"), raw);
       const warn = mock(() => {});
-      expect(await loadConfig(dir, warn)).toEqual({});
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("global memory enabled"));
+      await expect(loadConfig(dir, warn)).rejects.toThrow("agent-memory.json");
+      expect(warn).toHaveBeenCalled();
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -86,13 +86,13 @@ describe("loadConfig", () => {
     }
   });
 
-  test("warns and uses defaults for unreadable config", async () => {
+  test("rejects unreadable config file (exists but not readable as file)", async () => {
     const dir = await mkTmpDir();
     try {
       await fs.mkdir(path.join(dir, "agent-memory.json"));
       const warn = mock(() => {});
-      expect(await loadConfig(dir, warn)).toEqual({});
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("global memory enabled"));
+      await expect(loadConfig(dir, warn)).rejects.toThrow("Cannot read config");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Cannot read config"));
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -101,16 +101,14 @@ describe("loadConfig", () => {
   test.each([
     { enabled: "yes" },
     { enabled: true, tags: [{ name: "perf" }] },
-  ])("preserves memory isolation when journal config is invalid: %j", async (journal) => {
+  ])("rejects invalid journal config with actionable error: %j", async (journal) => {
     const dir = await mkTmpDir();
     try {
       await fs.writeFile(
         path.join(dir, "agent-memory.json"),
         JSON.stringify({ memory: { disable_global: true }, journal }),
       );
-      const config = await loadConfig(dir);
-      expect(config.memory?.disable_global).toBe(true);
-      expect(config.journal).toBeUndefined();
+      await expect(loadConfig(dir)).rejects.toThrow("agent-memory.json");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -137,14 +135,13 @@ describe("loadConfig", () => {
     ]);
   });
 
-  test("returns empty config when schema validation fails", async () => {
+  test("rejects invalid schema values with actionable error", async () => {
     const dir = await mkTmpDir();
     await fs.writeFile(
       path.join(dir, "agent-memory.json"),
       JSON.stringify({ journal: { enabled: "yes" } }),
     );
-    const config = await loadConfig(dir);
-    expect(config).toEqual({});
+    await expect(loadConfig(dir)).rejects.toThrow("Invalid config");
   });
 });
 
@@ -807,6 +804,82 @@ describe("journal store", () => {
     expect((await store.consolidationStatus()).pending).toBe(0);
     await store.write({ title: "Another decision", body: "durable" });
     expect((await store.consolidationStatus()).pending).toBe(1);
+  });
+
+  test("scanIntegrity reports corrupt journal entries and orphan temp files", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    await store.write({ title: "Good", body: "ok" });
+    const journalDir = path.join(tmpDir, "journal");
+    await fs.writeFile(path.join(journalDir, "broken.md"), "---\n: bad\n---\n\nbody\n", "utf-8");
+    await fs.writeFile(path.join(journalDir, "leftover.tmp"), "partial", "utf-8");
+
+    const issues = await store.scanIntegrity();
+    expect(issues.some((i) => i.includes("invalid journal entry") && i.includes("broken.md"))).toBe(true);
+    expect(issues.some((i) => i.includes("orphan temp file") && i.includes("leftover.tmp"))).toBe(true);
+    // valid entry still readable
+    const result = await store.search({});
+    expect(result.entries.some((e) => e.title === "Good")).toBe(true);
+  });
+
+  test("concurrent journal writes do not lose entries", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    const n = 20;
+    await Promise.all(
+      Array.from({ length: n }, (_, i) =>
+        store.write({ title: `Entry ${i}`, body: `body-${i}`, project: "/p" }),
+      ),
+    );
+    const result = await store.search({ project: "/p", limit: 50 });
+    expect(result.total).toBe(n);
+    const titles = new Set(result.entries.map((e) => e.title));
+    for (let i = 0; i < n; i++) expect(titles.has(`Entry ${i}`)).toBe(true);
+  });
+
+  test("backup and restore round-trip journal entries (reversible)", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    await store.write({ title: "Keep", body: "original", project: "/p" });
+    const backupDir = path.join(tmpDir, "journal-backup");
+    const bak = await store.backup(backupDir);
+    expect(bak.files).toBe(1);
+
+    await store.write({ title: "Extra", body: "new", project: "/p" });
+    expect((await store.search({ project: "/p", limit: 50 })).total).toBe(2);
+
+    const restored = await store.restore(backupDir);
+    expect(restored.files).toBe(1);
+    const result = await store.search({ project: "/p", limit: 50 });
+    expect(result.total).toBe(1);
+    expect(result.entries[0]!.title).toBe("Keep");
+  });
+
+  test("reads legacy/minimal journal entry format (optional fields missing)", async () => {
+    tmpDir = await mkTmpDir();
+    const store = createJournalStore(tmpDir);
+    const journalDir = path.join(tmpDir, "journal");
+    await fs.mkdir(journalDir, { recursive: true });
+    // old/minimal entry: no tags/session/project
+    const legacy = [
+      "---",
+      "id: 20240101-000000-000",
+      "created: 2024-01-01T00:00:00.000Z",
+      "title: Legacy entry",
+      "---",
+      "",
+      "legacy body",
+      "",
+    ].join("\n");
+    await fs.writeFile(path.join(journalDir, "20240101-000000-000.md"), legacy, "utf-8");
+
+    const read = await store.read("20240101-000000-000");
+    expect(read.title).toBe("Legacy entry");
+    expect(read.body).toBe("legacy body");
+    expect(read.tags).toEqual([]);
+
+    const result = await store.search({ text: "legacy" });
+    expect(result.entries.some((e) => e.id === "20240101-000000-000")).toBe(true);
   });
 
   test("text search folds accents", async () => {

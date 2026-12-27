@@ -108,10 +108,6 @@ describe("memory plugin configuration", () => {
     ["omitted", {}, true],
     ["false", { memory: { disable_global: false } }, true],
     ["true", { memory: { disable_global: true } }, false],
-    ["invalid journal", {
-      memory: { disable_global: true },
-      journal: { enabled: true, tags: [{ name: "perf" }] },
-    }, false],
     ["journal enabled", {
       memory: { disable_global: true },
       journal: { enabled: true, tags: [{ name: "perf", description: "Performance" }] },
@@ -167,20 +163,23 @@ describe("memory plugin configuration", () => {
     expect(await fs.readFile(globalPath, "utf-8")).toBe(original);
   });
 
-  test("malformed config uses defaults and logs a warning", async () => {
+  test("malformed config fails with actionable error (no silent fallback)", async () => {
     await fs.writeFile(
       path.join(configDir, "agent-memory.json"),
       '{"memory": {"disable_global": true}',
     );
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    const { tools } = await setupPlugin(directory);
+    await expect(setupPlugin(directory)).rejects.toThrow("agent-memory.json");
+  });
 
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("global memory enabled"));
-    const listed = await tools.memory_list!.execute({}, toolContext());
-    expect(listed.content).toContain("global:human");
-    expect(listed.content).toContain("project:project");
-    expect(scopeValues(tools.memory_set!)).toContain("global");
-    warn.mockRestore();
+  test("invalid journal config fails with actionable error (no silent fallback)", async () => {
+    await fs.writeFile(
+      path.join(configDir, "agent-memory.json"),
+      JSON.stringify({
+        memory: { disable_global: true },
+        journal: { enabled: true, tags: [{ name: "perf" }] },
+      }),
+    );
+    await expect(setupPlugin(directory)).rejects.toThrow("agent-memory.json");
   });
 
   test("journal writes use metadata from the matching session", async () => {

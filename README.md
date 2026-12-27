@@ -245,6 +245,12 @@ Each block is a markdown file with YAML frontmatter:
 Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
 compact it with `memory_replace` or raise the limit deliberately.
 
+## Development baseline (0.5.2, measured)
+
+- Runtime/build: Bun (`bun run typecheck`, `bun run build`), TypeScript `tsc --noEmit`.
+- Tests: `bun test` (133 pass / 0 fail, 8 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
+- Local-first: memory/journal stored as local markdown/JSON sidecars; no required external service.
+
 ## License
 
-MIT — see `LICENSE`. Upstream copyright: Josh Thomas. Fork modifications: nz12two.
+MIT - see `LICENSE`. Upstream copyright: Josh Thomas. Fork modifications: nz12two.

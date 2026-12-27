@@ -237,4 +237,81 @@ describe("store", () => {
     expect(after).toContain("owner: x");
     expect(after).toContain("new value");
   });
+
+  test("scanIntegrity reports corrupt block frontmatter and orphan temp files", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.ensureSeed();
+    await store.setBlock("project", "project", "ok");
+
+    const projectDir = path.join(dir, ".opencode", "memory");
+    await fs.writeFile(path.join(projectDir, "broken.md"), "---\n: bad\n---\n\nbody\n", "utf-8");
+    await fs.writeFile(path.join(projectDir, "leftover.tmp"), "partial", "utf-8");
+
+    const issues = await store.scanIntegrity("all");
+    expect(issues.some((i) => i.includes("invalid block") && i.includes("broken.md"))).toBe(true);
+    expect(issues.some((i) => i.includes("orphan temp file") && i.includes("leftover.tmp"))).toBe(true);
+    // valid block still readable (no silent drop)
+    const project = await store.getBlock("project", "project");
+    expect(project.value).toBe("ok");
+  });
+
+  test("concurrent setBlock writes do not corrupt the block file", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.ensureSeed();
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        store.setBlock("project", "project", `value-${i}`),
+      ),
+    );
+    const block = await store.getBlock("project", "project");
+    expect(block.value).toMatch(/^value-\d+$/);
+    const raw = await fs.readFile(block.filePath, "utf-8");
+    expect(raw).toContain("label: project");
+    expect(raw).toContain(block.value);
+  });
+
+  test("backup and restore round-trip memory blocks (reversible)", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    await store.ensureSeed();
+    await store.setBlock("project", "project", "original");
+    const backupDir = path.join(home, "mem-backup");
+    const bak = await store.backup(backupDir);
+    expect(bak.files).toBeGreaterThan(0);
+
+    await store.setBlock("project", "project", "mutated");
+    expect((await store.getBlock("project", "project")).value).toBe("mutated");
+
+    const restored = await store.restore(backupDir);
+    expect(restored.files).toBeGreaterThan(0);
+    expect((await store.getBlock("project", "project")).value).toBe("original");
+  });
+
+  test("loads legacy/minimal block format and keeps it readable after write", async () => {
+    const store = createMemoryStore(dir, { disableGlobal: true });
+    const projectDir = path.join(dir, ".opencode", "memory");
+    await fs.mkdir(projectDir, { recursive: true });
+    // minimal/old-style block: only required fields
+    const legacy = [
+      "---",
+      "label: legacy",
+      "description: old block",
+      "limit: 2000",
+      "read_only: false",
+      "scope: project",
+      "updated: 2024-01-01",
+      "---",
+      "",
+      "legacy value",
+      "",
+    ].join("\n");
+    await fs.writeFile(path.join(projectDir, "legacy.md"), legacy, "utf-8");
+
+    const block = await store.getBlock("project", "legacy");
+    expect(block.value).toBe("legacy value");
+    expect(block.inject).toBe(true); // default when missing
+
+    await store.setBlock("project", "legacy", "updated value");
+    const after = await store.getBlock("project", "legacy");
+    expect(after.value).toBe("updated value");
+  });
 });

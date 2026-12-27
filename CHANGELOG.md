@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.2 - fork by nz12two
+
+- **Config validation is strict**: invalid/unreadable `agent-memory.json` now fails with an
+  actionable error (path + cause) instead of silently falling back to defaults. Missing config
+  (`ENOENT`) still uses defaults.
+- **Memory integrity scan (report-only)**: `memoryStore.scanIntegrity()` reports invalid/unreadable
+  block files and orphan `.tmp` files; `memory_doctor` surfaces `[integrity]` findings (memory + journal).
+  Never auto-repairs destructively.
+- **Journal integrity scan (report-only)**: `journalStore.scanIntegrity()` reports invalid/unreadable
+  journal entries and orphan `.tmp` files.
+- **Local backup/restore (reversible)**: `memoryStore.backup/restore` and `journalStore.backup/restore`
+  copy memory/journal state to/from a local directory; restore makes destination match the backup
+  (removes .md files not present in backup) so rollback is exact.
+- **Regression tests**: corrupt frontmatter/orphan temp detection, concurrent block/journal writes,
+  backup/restore round-trips, legacy/minimal on-disk format reads.
+- 133 tests passing, typecheck clean, build ok.
+
 ## 0.5.1 - fork by nz12two
 
 - Consolidation markers ignore `auto-capture` entries: raw captured turns no longer
