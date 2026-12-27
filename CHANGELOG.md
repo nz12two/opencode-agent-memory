@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0
+
+- **Stable contract (1.0.0)**: contrato de memória estabilizado (blocos + journal + tools), migração backward-compatible de blocos legados, lifecycle/doctor/history/dedup/conflict/decay/report-only por padrão.
+- **Segurança/integridade**: sem auto-delete destrutivo; archive/transition explícitos e reversíveis; gate (typecheck+test+build+smoke) obrigatório antes de release.
+
 ## 0.9.1
 
 - **Optimization/observability**: budget de contexto no `memory_search` (`max_chars`) e ranking por metadados para reduzir ruído; benchmark simples em `scratchpad/opencode-agent-memory/bench.ts`.
