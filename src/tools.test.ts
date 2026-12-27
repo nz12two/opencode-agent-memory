@@ -155,7 +155,7 @@ describe("memory tools", () => {
     );
     expect(result.content).toContain("OVER-LIMIT project:alpha");
     expect(result.content).toMatch(/DUPLICATE in project:(alpha|beta), project:(alpha|beta)/);
-    expect(result.content).toContain("on_demand=1");
+    expect(result.content).toContain("1 on-demand inject=false");
     expect(result.content).toContain("Report-only, nothing written");
     // Report-only: blocks untouched.
     expect((await store.getBlock("project", "alpha")).value).toBe(sharedLine);

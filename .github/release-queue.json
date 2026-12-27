@@ -2,89 +2,81 @@
   {
     "version": "0.5.3",
     "tag": "v0.5.3",
-    "commit": "c235ed8",
-    "publish_at": "2026-12-27T19:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Observability: doctor detalhado, métricas de retrieval, logs estruturados, trace why-recalled"
   },
   {
     "version": "0.6.0",
     "tag": "v0.6.0",
-    "commit": "a6cf789",
-    "publish_at": "2026-12-28T18:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível"
   },
   {
     "version": "0.6.1",
     "tag": "v0.6.1",
-    "commit": "8422a07",
-    "publish_at": "2026-12-28T19:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação"
   },
   {
     "version": "0.7.0",
     "tag": "v0.7.0",
-    "commit": "6985fbd",
-    "publish_at": "2026-12-29T17:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Memory intelligence: contradição/stale, histórico de mudança, resolução de conflito"
   },
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
-    "commit": "4a64f42",
-    "publish_at": "2026-12-29T19:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Memory decay: relevância temporal+uso, reavaliação, archive só sugerido"
   },
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "93bd119",
-    "publish_at": "2026-12-30T14:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Context engine: retrieval intent/project-aware, ranking BM25+embeddings+metadados, budget de contexto"
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "47de495",
-    "publish_at": "2026-12-30T18:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "c7c4a10",
-    "publish_at": "2027-01-02T18:07:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Experience & learning: reflexão sobre episódios, promoção de lições, consolidação stingy"
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "a53997b",
-    "publish_at": "2027-01-03T17:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Optimization: perf/custo de tokens, cache/invalidação, benchmarks, matriz compat OpenCode/Bun/Node"
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "c39a8de",
-    "publish_at": "2027-01-05T19:00:00Z",
+    "commit": "",
+    "publish_at": "",
     "status": "pending",
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
-  },
-  {
-    "version": "1.0.1",
-    "tag": "v1.0.1",
-    "commit": "f6200fb",
-    "publish_at": "2027-01-06T18:30:00Z",
-    "status": "pending",
-    "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
   }
 ]
