@@ -2,6 +2,7 @@
 
 ## 0.6.1
 
+- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Near-duplicate detection**: `similarityScore` + `findDuplicateBlocks` (token Jaccard) para sugerir blocos com alto overlap.
 - **Doctor**: reporta `DUP_CANDIDATE` (report-only, nunca auto-delete) com score e razão.
 - **Consolidation flow**: sugestões apenas; merge/arquivamento fica em ação explícita (memory_set/replace/transition), preservando proveniência.
