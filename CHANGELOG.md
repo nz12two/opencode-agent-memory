@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Memory lifecycle metadata**: blocos ganham `state`, `created/updated_at`, `source`, `confidence`, `use_count`, `last_used`, `superseded_by`, `state_reason` (backward-compatible: defaults na leitura; sem migration destrutiva).
 - **Explicit transitions**: nova tool `memory_transition` (`active|archived|superseded`). `superseded` fica no lugar (não injetado); `archived` move para `.archive/` com metadata gravada (reversível); `active` restaura bloco arquivado.
 - **Archive policy**: `memory_archive` marca estado antes de mover; archive/restore nunca destrutivo.
