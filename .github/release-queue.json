@@ -11,7 +11,7 @@
     "version": "0.6.0",
     "tag": "v0.6.0",
     "commit": "584e0e5",
-    "publish_at": "2026-12-28T18:00:00Z",
+    "publish_at": "2026-12-28T13:40:00Z",
     "status": "pending",
     "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível"
   },
@@ -19,7 +19,7 @@
     "version": "0.6.1",
     "tag": "v0.6.1",
     "commit": "310da39",
-    "publish_at": "2026-12-28T19:00:00Z",
+    "publish_at": "2026-12-28T14:20:00Z",
     "status": "pending",
     "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação"
   },
@@ -51,7 +51,7 @@
     "version": "0.8.1",
     "tag": "v0.8.1",
     "commit": "e171b44",
-    "publish_at": "2026-12-30T18:00:00Z",
+    "publish_at": "2026-12-30T18:40:00Z",
     "status": "pending",
     "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
   },
@@ -59,7 +59,7 @@
     "version": "0.9.0",
     "tag": "v0.9.0",
     "commit": "e171b44",
-    "publish_at": "2027-01-02T18:07:00Z",
+    "publish_at": "2027-01-02T17:00:00Z",
     "status": "pending",
     "notes": "Experience & learning: reflexão sobre episódios, promoção de lições, consolidação stingy"
   },
@@ -67,7 +67,7 @@
     "version": "0.9.1",
     "tag": "v0.9.1",
     "commit": "e171b44",
-    "publish_at": "2027-01-03T17:00:00Z",
+    "publish_at": "2027-01-02T18:00:00Z",
     "status": "pending",
     "notes": "Optimization: perf/custo de tokens, cache/invalidação, benchmarks, matriz compat OpenCode/Bun/Node"
   },
@@ -75,7 +75,7 @@
     "version": "1.0.0",
     "tag": "v1.0.0",
     "commit": "e171b44",
-    "publish_at": "2027-01-05T19:00:00Z",
+    "publish_at": "2027-01-04T17:00:00Z",
     "status": "pending",
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
   },
@@ -83,7 +83,7 @@
     "version": "1.0.1",
     "tag": "v1.0.1",
     "commit": "1e8d744",
-    "publish_at": "2027-01-06T18:30:00Z",
+    "publish_at": "2027-01-04T17:30:00Z",
     "status": "pending",
     "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
   }
