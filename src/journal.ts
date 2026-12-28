@@ -38,6 +38,8 @@ const ConfigSchema = z.looseObject({
       level: z.enum(["debug", "info", "warn", "error"]).optional(),
     })
     .optional(),
+  // Check npm for newer plugin version once per day (default: true). Disable to silence.
+  updateCheck: z.boolean().optional(),
 });
 
 export type AgentMemoryConfig = z.infer<typeof ConfigSchema>;

@@ -2,6 +2,7 @@
 
 ## 1.0.1
 
+- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Fix retrieval trace**: fallback sem embedding agora usa score coerente com match exato (0.9) em vez de 0.5 com reason de "0.90 floor".
 - **Fix lifecycle restore**: `memory_transition` para `active` volta `inject:true` (bloco restaurado fica visível); `superseded` segue oculto.
 - **Safe editing**: history append-only com `beforeValue/afterValue` (capado), rotação do `.history/*.jsonl`, `replace` passa a registrar history, e nova tool `memory_rollback` (snapshot anterior por `steps`).
