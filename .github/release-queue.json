@@ -42,7 +42,7 @@
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "db3ece1",
+    "commit": "e171b44",
     "publish_at": "2026-12-30T14:00:00Z",
     "status": "pending",
     "notes": "Context engine: retrieval intent/project-aware, ranking BM25+embeddings+metadados, budget de contexto"
@@ -50,7 +50,7 @@
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "db3ece1",
+    "commit": "e171b44",
     "publish_at": "2026-12-30T18:00:00Z",
     "status": "pending",
     "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
@@ -58,7 +58,7 @@
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "db3ece1",
+    "commit": "e171b44",
     "publish_at": "2027-01-02T18:07:00Z",
     "status": "pending",
     "notes": "Experience & learning: reflexão sobre episódios, promoção de lições, consolidação stingy"
@@ -66,7 +66,7 @@
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "db3ece1",
+    "commit": "e171b44",
     "publish_at": "2027-01-03T17:00:00Z",
     "status": "pending",
     "notes": "Optimization: perf/custo de tokens, cache/invalidação, benchmarks, matriz compat OpenCode/Bun/Node"
@@ -74,7 +74,7 @@
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "db3ece1",
+    "commit": "e171b44",
     "publish_at": "2027-01-05T19:00:00Z",
     "status": "pending",
     "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
@@ -82,7 +82,7 @@
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "875739d",
+    "commit": "1e8d744",
     "publish_at": "2027-01-06T18:30:00Z",
     "status": "pending",
     "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
