@@ -2,7 +2,7 @@
   {
     "version": "0.5.3",
     "tag": "v0.5.3",
-    "commit": "9b26ad67fc6a0a2f20d46fbff4d2cd2fbe53a14",
+    "commit": "9b26ad628a32ca546b8db31683d81ba31723ff04",
     "publish_at": "2026-12-27T19:00:00Z",
     "status": "published",
     "notes": "Observability: doctor detalhado, métricas de retrieval, logs estruturados, trace why-recalled"
@@ -12,16 +12,18 @@
     "tag": "v0.6.0",
     "commit": "584e0e5",
     "publish_at": "2026-12-28T13:40:00Z",
-    "status": "pending",
-    "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível"
+    "status": "published",
+    "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível",
+    "published_at": "2026-12-28T23:00:09Z"
   },
   {
     "version": "0.6.1",
     "tag": "v0.6.1",
     "commit": "310da39",
     "publish_at": "2026-12-28T14:20:00Z",
-    "status": "pending",
-    "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação"
+    "status": "published",
+    "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação",
+    "published_at": "2026-12-28T23:00:09Z"
   },
   {
     "version": "0.7.0",
