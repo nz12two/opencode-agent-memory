@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveAvailableUpdateNotice, resolveUpdateNotice } from "./update-notice";
 
 import { Plugin } from "@opencode/plugin";
 import type { SessionContext } from "@opencode/plugin/promise/session";
@@ -34,6 +38,120 @@ import {
 } from "./tools";
 import type { JournalContext } from "./tools";
 
+const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_PKG_PATH = join(PLUGIN_DIR, "..", "package.json");
+const PLUGIN_CHANGELOG_PATH = join(PLUGIN_DIR, "..", "CHANGELOG.md");
+let cachedPluginVersion: string | null = null;
+let cachedPluginName: string | null = null;
+let updateNoticePending: string | null | undefined = undefined; // undefined = not resolved yet; string = pending one-shot; null = none/consumed
+let updateNoticeResolving: Promise<void> | null = null;
+let updateCheckEnabled = true; // default true; can be disabled via agent-memory.json { "updateCheck": false }
+let availableUpdatePending: string | null | undefined = undefined;
+let availableUpdateResolving: Promise<void> | null = null;
+
+function readPluginVersion(): string {
+  if (cachedPluginVersion !== null) return cachedPluginVersion;
+  try {
+    const pkg = JSON.parse(readFileSync(PLUGIN_PKG_PATH, "utf8")) as { version?: unknown };
+    cachedPluginVersion = typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch {
+    cachedPluginVersion = "";
+  }
+  return cachedPluginVersion;
+}
+
+function readPluginName(): string {
+  if (cachedPluginName !== null) return cachedPluginName;
+  try {
+    const pkg = JSON.parse(readFileSync(PLUGIN_PKG_PATH, "utf8")) as { name?: unknown };
+    cachedPluginName = typeof pkg.name === "string" ? pkg.name.trim() : "";
+  } catch {
+    cachedPluginName = "";
+  }
+  return cachedPluginName || "@nz12two/opencode-agent-memory";
+}
+
+function resolveGlobalStatePath(): string {
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  return join(home, ".config", "opencode", "agent-memory", "update-notice.json");
+}
+
+async function getUpdateNoticeOnce(): Promise<string | null> {
+  if (updateNoticePending === null) return null;
+  if (updateNoticePending !== undefined) {
+    const msg = updateNoticePending;
+    updateNoticePending = null; // consume: never show again in this process
+    return msg;
+  }
+  if (updateNoticeResolving) {
+    await updateNoticeResolving;
+    return getUpdateNoticeOnce();
+  }
+  updateNoticeResolving = (async () => {
+    try {
+      const currentVersion = readPluginVersion();
+      if (!currentVersion) {
+        updateNoticePending = null;
+        return;
+      }
+      let changelogMarkdown = "";
+      try {
+        changelogMarkdown = readFileSync(PLUGIN_CHANGELOG_PATH, "utf8");
+      } catch {
+        changelogMarkdown = "";
+      }
+      const result = await resolveUpdateNotice({
+        statePath: resolveGlobalStatePath(),
+        currentVersion,
+        changelogMarkdown,
+      });
+      updateNoticePending = result?.message ?? null;
+    } catch (error) {
+      console.warn("[opencode-agent-memory] Could not resolve update notice", error);
+      updateNoticePending = null;
+    }
+  })();
+  await updateNoticeResolving;
+  return getUpdateNoticeOnce();
+}
+
+async function getAvailableUpdateNoticeOnce(): Promise<string | null> {
+  if (!updateCheckEnabled) {
+    availableUpdatePending = null;
+    return null;
+  }
+  if (availableUpdatePending === null) return null;
+  if (availableUpdatePending !== undefined) {
+    const msg = availableUpdatePending;
+    availableUpdatePending = null; // consume once per process
+    return msg;
+  }
+  if (availableUpdateResolving) {
+    await availableUpdateResolving;
+    return getAvailableUpdateNoticeOnce();
+  }
+  availableUpdateResolving = (async () => {
+    try {
+      const currentVersion = readPluginVersion();
+      if (!currentVersion) {
+        availableUpdatePending = null;
+        return;
+      }
+      const result = await resolveAvailableUpdateNotice({
+        statePath: resolveGlobalStatePath(),
+        currentVersion,
+        packageName: readPluginName(),
+      });
+      availableUpdatePending = result?.message ?? null;
+    } catch (error) {
+      console.warn("[opencode-agent-memory] Could not check for plugin updates", error);
+      availableUpdatePending = null;
+    }
+  })();
+  await availableUpdateResolving;
+  return getAvailableUpdateNoticeOnce();
+}
+
 const MemoryPlugin = Plugin.define({
   id: "opencode-agent-memory",
   async setup(ctx) {
@@ -41,6 +159,7 @@ const MemoryPlugin = Plugin.define({
     const config = await loadConfig(undefined, (message) => {
       console.warn(`[opencode-agent-memory] ${message}`);
     });
+    updateCheckEnabled = config.updateCheck !== false;
     const memoryEnabled = config.memory?.enabled !== false;
     const disableGlobal = config.memory?.disable_global === true;
 
@@ -350,6 +469,22 @@ const MemoryPlugin = Plugin.define({
         } catch {
           // Digest is best-effort context; never block prompt injection.
         }
+      }
+
+      // One-shot notices (anti-spam): durable state file + in-memory consume.
+      // Priority: "just updated" > "update available" (never spam both at once).
+      try {
+        const updateNotice = await getUpdateNoticeOnce();
+        if (updateNotice) {
+          event.system.push({ type: "text", text: updateNotice });
+        } else {
+          const availableNotice = await getAvailableUpdateNoticeOnce();
+          if (availableNotice) {
+            event.system.push({ type: "text", text: availableNotice });
+          }
+        }
+      } catch {
+        // Never block context injection because of notices.
       }
 
       if (journalSystemNote) {

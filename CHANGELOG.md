@@ -2,6 +2,7 @@
 
 ## 0.7.0
 
+- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Change history**: log append-only por bloco (`.history/<label>.jsonl`) em set/transition/archive (who/when/why/op, hashes/chars). Nova tool `memory_history`.
 - **Stale/conflict candidates (heurístico, report-only)**: doctor marca `CONFLICT_CANDIDATE` para overlap médio (mesmo escopo, conteúdo diferente) e mantém stale por idade; resolução é explícita via `memory_transition superseded` com reason/superseded_by.
 - **Sem auto-resolução**: nada é deletado/mesclado automaticamente.
