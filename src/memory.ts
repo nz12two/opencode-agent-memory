@@ -38,6 +38,18 @@ export type MemoryBlock = {
 };
 
 
+function assertSafeMemoryText(value: string, label: string): void {
+  // Reject NUL and C0 controls except tab/newline/CR (keeps memory inert and diffable).
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0) throw new Error(`Memory block ${label} contains NUL byte (index ${i})`);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
+      throw new Error(`Memory block ${label} contains control char 0x${code.toString(16).padStart(2, "0")} (index ${i})`);
+    }
+    if (code === 0x7f) throw new Error(`Memory block ${label} contains DEL control char (index ${i})`);
+  }
+}
+
 const MemoryBlockStateSchema = z.enum(["active", "archived", "superseded"]);
 
 const FrontmatterSchema = z.looseObject({
@@ -820,6 +832,8 @@ export function createMemoryStore(
           throw new Error(`Memory block is read-only: ${scope}:${safeLabel}`);
         }
 
+        assertSafeMemoryText(value, `${scope}:${safeLabel}`);
+
         // Compare-and-swap: two sessions writing the same block used to be
         // last-write-wins and silently drop the other's edit. Callers that
         // read first can pass the mtime they saw and get a conflict instead.
@@ -916,6 +930,8 @@ export function createMemoryStore(
           // $` and $' in newText as substitution patterns and corrupt it.
           next = next.replace(edit.oldText, () => edit.newText);
         }
+
+        assertSafeMemoryText(next, `${scope}:${block.label}`);
 
         const limit = opts?.limit ?? block.limit;
         const nowIso = new Date().toISOString();
