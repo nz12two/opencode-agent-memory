@@ -2,7 +2,6 @@
 
 ## 1.0.1
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Fix retrieval trace**: fallback sem embedding agora usa score coerente com match exato (0.9) em vez de 0.5 com reason de "0.90 floor".
 - **Fix lifecycle restore**: `memory_transition` para `active` volta `inject:true` (bloco restaurado fica visível); `superseded` segue oculto.
 - **Safe editing**: history append-only com `beforeValue/afterValue` (capado), rotação do `.history/*.jsonl`, `replace` passa a registrar history, e nova tool `memory_rollback` (snapshot anterior por `steps`).
@@ -11,45 +10,39 @@
 
 ## 1.0.0
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Stable contract (1.0.0)**: contrato de memória estabilizado (blocos + journal + tools), migração backward-compatible de blocos legados, lifecycle/doctor/history/dedup/conflict/decay/report-only por padrão.
 - **Segurança/integridade**: sem auto-delete destrutivo; archive/transition explícitos e reversíveis; gate (typecheck+test+build+smoke) obrigatório antes de release.
 
 ## 0.9.1
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Optimization/observability**: budget de contexto no `memory_search` (`max_chars`) e ranking por metadados para reduzir ruído; benchmark simples em `scratchpad/opencode-agent-memory/bench.ts`.
 
 ## 0.9.0
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Experience/learning (mínimo explícito)**: tool `memory_promote` para promover lição comprovada para bloco com proveniência/confiança (sem promoção automática).
 
 ## 0.8.1
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Memory graph (optional/rebuildable)**: tool `memory_related` para lookup de blocos relacionados por overlap de conteúdo (sem auto-link destrutivo).
 
 ## 0.8.0
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Context engine (memory_search)**: ranking por overlap de tokens + metadados (scope project/recência/confiança/estado) e budget por `max_chars` (default 4000); saída mantém `scope:label:line`.
 
 ## 0.7.1
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Memory decay (report-only)**: doctor emite `DECAY_CANDIDATE` para blocos ativos velhos/sem uso/baixa confiança (sugestão de review/archive; nunca auto-archive).
 
 ## 0.7.0
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
+- **Memory usage policy (default)**: policy minima injetada no prompt (search antes de escrever, sem segredos/derivaveis, corrige in place, nao narrar).
+- **Update notice (fix)**: pos-update so notifica em upgrade semver real (downgrade silencioso, sem regredir baseline).
 - **Change history**: log append-only por bloco (`.history/<label>.jsonl`) em set/transition/archive (who/when/why/op, hashes/chars). Nova tool `memory_history`.
 - **Stale/conflict candidates (heurístico, report-only)**: doctor marca `CONFLICT_CANDIDATE` para overlap médio (mesmo escopo, conteúdo diferente) e mantém stale por idade; resolução é explícita via `memory_transition superseded` com reason/superseded_by.
 - **Sem auto-resolução**: nada é deletado/mesclado automaticamente.
 
 ## 0.6.1
 
-- **Update notice/check**: aviso one-shot apos bump de versao (changelog da release) + check de update no npm 1x/24h (default on, updateCheck:false desliga), sem auto-update.
 - **Near-duplicate detection**: `similarityScore` + `findDuplicateBlocks` (token Jaccard) para sugerir blocos com alto overlap.
 - **Doctor**: reporta `DUP_CANDIDATE` (report-only, nunca auto-delete) com score e razão.
 - **Consolidation flow**: sugestões apenas; merge/arquivamento fica em ação explícita (memory_set/replace/transition), preservando proveniência.
