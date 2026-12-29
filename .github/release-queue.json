@@ -88,5 +88,38 @@
     "publish_at": "2027-01-01T19:00:00Z",
     "status": "pending",
     "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final) + policy minima + semver fix"
+  },
+  {
+    "version": "1.1.0",
+    "tag": "v1.1.0",
+    "commit": "c913f704649059b94451662211486dd9f605037d",
+    "publish_at": "2027-01-02T17:00:00Z",
+    "status": "pending",
+    "notes": "Context Simulator/Inspector read-only (memory_simulate: injected+memory_search+journal trace/why/budget)"
+  },
+  {
+    "version": "1.2.0",
+    "tag": "v1.2.0",
+    "commit": "79f589dc83ad9db8f16af63d68cec15789dbf655",
+    "publish_at": "2027-01-02T19:00:00Z",
+    "status": "pending",
+    "notes": "Export/Import memoria (JSON v1; import dry_run default + on_conflict skip/overwrite)"
+  },
+  {
+    "version": "1.3.0",
+    "tag": "v1.3.0",
+    "commit": "a397166cdff111476a089dfa2f5aca36981b47a4",
+    "publish_at": "2027-01-03T17:00:00Z",
+    "status": "pending",
+    "notes": "Policy enforcement minima declarativa (memory.policy mode/requireSource/denyPatterns) em set/replace/promote"
+  },
+  {
+    "version": "1.4.0",
+    "tag": "v1.4.0",
+    "commit": "5bfee3dc5861141cb47f0040eaea51d0bb7fdb4b",
+    "publish_at": "2027-01-03T19:00:00Z",
+    "status": "pending",
+    "notes": "Dry-run de escrita (dry_run:true em memory_set/replace/promote)"
   }
 ]
+
