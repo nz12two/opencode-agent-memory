@@ -5,88 +5,88 @@
     "commit": "9b26ad628a32ca546b8db31683d81ba31723ff04",
     "publish_at": "2026-12-27T19:00:00Z",
     "status": "published",
-    "notes": "Observability: doctor detalhado, métricas de retrieval, logs estruturados, trace why-recalled"
+    "notes": "Observability: doctor detalhado, metricas de retrieval, logs estruturados, trace why-recalled"
   },
   {
     "version": "0.6.0",
     "tag": "v0.6.0",
-    "commit": "584e0e5",
-    "publish_at": "2026-12-28T13:40:00Z",
+    "commit": "584e0e5b59ed517867164a21ad083ddd4192b923",
+    "publish_at": "2026-12-28T18:00:00Z",
     "status": "published",
-    "notes": "Memory lifecycle: metadata/proveniência/confiança/estado/uso, active-archived-superseded, migração reversível",
-    "published_at": "2026-12-28T23:00:09Z"
+    "published_at": "2026-12-28T22:59:27Z",
+    "notes": "feat: aviso one-shot update/changelog + check npm 24h (default on)"
   },
   {
     "version": "0.6.1",
     "tag": "v0.6.1",
-    "commit": "310da39",
-    "publish_at": "2026-12-28T14:20:00Z",
+    "commit": "310da39170296a1c6895bdca6b543e3c44953e84",
+    "publish_at": "2026-12-28T19:00:00Z",
     "status": "published",
-    "notes": "Deduplication: near-duplicate detection, sugestões (nunca auto-delete), consolidação com confirmação",
-    "published_at": "2026-12-28T23:00:09Z"
+    "published_at": "2026-12-28T22:59:59Z",
+    "notes": "bump de versao sem diff funcional (mesmo conteudo de 0.6.0)"
   },
   {
     "version": "0.7.0",
     "tag": "v0.7.0",
-    "commit": "270330b",
+    "commit": "270330b0a315e968f3e4f3cd462dd53c43cf3a6b",
     "publish_at": "2026-12-29T17:00:00Z",
-    "status": "pending",
-    "notes": "Memory intelligence: contradição/stale, histórico de mudança, resolução de conflito"
+    "status": "skipped",
+    "notes": "SKIPPED: commit e mesmo feature de 0.6.x (update-notice), nota original nao correspondia; replanejar"
   },
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
-    "commit": "bf07184",
+    "commit": "bf07184f8eaacacaf44b57eb6bf935ff487f2d64",
     "publish_at": "2026-12-29T19:00:00Z",
-    "status": "pending",
-    "notes": "Memory decay: relevância temporal+uso, reavaliação, archive só sugerido"
+    "status": "skipped",
+    "notes": "SKIPPED: commit e mesmo feature de 0.6.x (update-notice), nota original nao correspondia; replanejar"
   },
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "e171b44",
-    "publish_at": "2026-12-30T14:00:00Z",
-    "status": "pending",
-    "notes": "Context engine: retrieval intent/project-aware, ranking BM25+embeddings+metadados, budget de contexto"
+    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "publish_at": "2026-12-30T17:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: commit real e fix(auto-capture) skip turno trivial + cap dedupe; nota original nao correspondia; replanejar"
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "e171b44",
-    "publish_at": "2026-12-30T18:40:00Z",
-    "status": "pending",
-    "notes": "Memory graph (opcional): relações/cross-links, lookup relacionado a X, rebuildable"
+    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "publish_at": "2026-12-30T19:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "e171b44",
-    "publish_at": "2027-01-02T17:00:00Z",
-    "status": "pending",
-    "notes": "Experience & learning: reflexão sobre episódios, promoção de lições, consolidação stingy"
+    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "publish_at": "2026-12-31T17:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "e171b44",
-    "publish_at": "2027-01-02T18:00:00Z",
-    "status": "pending",
-    "notes": "Optimization: perf/custo de tokens, cache/invalidação, benchmarks, matriz compat OpenCode/Bun/Node"
+    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "publish_at": "2026-12-31T19:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "e171b44",
-    "publish_at": "2027-01-04T17:00:00Z",
-    "status": "pending",
-    "notes": "Stable: contrato estável, docs+migração, integração real OpenCode, garantias segurança/integridade"
+    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "publish_at": "2027-01-01T17:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
   },
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "1e8d744",
-    "publish_at": "2027-01-04T17:30:00Z",
-    "status": "pending",
-    "notes": "Patch: fix trace score/restore inject, history+rollback, touch usage, dedup noise"
+    "commit": "1e8d74411ee89714cb3d02402f588eddaf03ebbb",
+    "publish_at": "2027-01-01T19:00:00Z",
+    "status": "skipped",
+    "notes": "SKIPPED: commit real e fix(auto-capture) (mesmo tema de e171b44), nota original nao correspondia; replanejar"
   }
 ]

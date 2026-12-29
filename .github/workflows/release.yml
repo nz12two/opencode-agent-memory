@@ -68,6 +68,9 @@ jobs:
 
       # npm still needed for trusted publishing, see:
       # https://github.com/oven-sh/bun/issues/15601
+      # OIDC trusted publishing: no npmjs.com configure Trusted Publisher
+      # (owner: nz12two, repo: opencode-agent-memory, workflow: release.yml, environment: release).
+      # Sem NPM_TOKEN clássico — OIDC assina a publicação.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -75,5 +78,8 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
+      - name: Update npm (OIDC trusted publishing needs >= 11.5.1)
+        run: npm install -g npm@latest
+
       - name: Publish to npm
-        run: npm publish
+        run: npm publish --provenance --access public
