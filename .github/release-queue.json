@@ -120,6 +120,14 @@
     "publish_at": "2027-01-03T19:00:00Z",
     "status": "pending",
     "notes": "Dry-run de escrita (dry_run:true em memory_set/replace/promote)"
+  },
+  {
+    "version": "1.4.1",
+    "tag": "v1.4.1",
+    "commit": "b972a13f88abe1425fbb32682a40dbb4ce687c77",
+    "publish_at": "2027-01-04T17:00:00Z",
+    "status": "pending",
+    "notes": "fix: harden memory/journal injection (escape rendered content + reject control chars)"
   }
 ]
 
