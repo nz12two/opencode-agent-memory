@@ -44,49 +44,50 @@
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "commit": "0589601e58bc41bf0d48e9141715e3271d75d633",
     "publish_at": "2026-12-30T17:00:00Z",
-    "status": "held",
-    "notes": "HELD: commit e171b44 tem package.json=1.0.1 e changelog acumulado 0.8.0-1.0.1; publicar esta tag sairia com versao errada. Replanejar (split ou publicar como 1.0.1)."
+    "status": "pending",
+    "notes": "Context Engine v1: recall scored + budgets + trace why_recalled + pack injection"
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "commit": "993620d5f57970486999cd3a2cf1f269f17dd14b",
     "publish_at": "2026-12-30T19:00:00Z",
-    "status": "held",
-    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
+    "status": "pending",
+    "notes": "Memory graph layer 1 (entity links + neighbors) integrado ao recall"
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "commit": "e339b6ff4b6f9351f61c2c2ef66ca370410e2a38",
     "publish_at": "2026-12-31T17:00:00Z",
-    "status": "held",
-    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
+    "status": "pending",
+    "notes": "Memory consolidation/promote + curated memory"
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "commit": "757e7fb13b317217d8b508f5df274964843d22b0",
     "publish_at": "2026-12-31T19:00:00Z",
-    "status": "held",
-    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
+    "status": "pending",
+    "notes": "Memory optimization (prune/dedupe/decay/merge report-only + apply seguro)"
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
+    "commit": "7af703b99dfce08e349af3ebaf07bc3e7f62f5e5",
     "publish_at": "2027-01-01T17:00:00Z",
-    "status": "held",
-    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
+    "status": "pending",
+    "notes": "Stable memory contract v1 (schema/metadata/api/errors/exit codes/guarantees)"
   },
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "1e8d74411ee89714cb3d02402f588eddaf03ebbb",
+    "commit": "71e725b9f21f942ad91e71dd659f15b81c554a86",
     "publish_at": "2027-01-01T19:00:00Z",
-    "status": "held",
-    "notes": "HELD: commit real (fix auto-capture), mas package.json=1.0.1 e conflita com e171b44 tambem 1.0.1. Replanejar versao/ordem."
+    "status": "pending",
+    "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final)"
   }
 ]
+
