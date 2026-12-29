@@ -14,7 +14,7 @@
     "publish_at": "2026-12-28T18:00:00Z",
     "status": "published",
     "published_at": "2026-12-28T22:59:27Z",
-    "notes": "feat: aviso one-shot update/changelog + check npm 24h (default on)"
+    "notes": "Memory lifecycle metadata + memory_transition + archive policy + update-notice/check"
   },
   {
     "version": "0.6.1",
@@ -23,70 +23,70 @@
     "publish_at": "2026-12-28T19:00:00Z",
     "status": "published",
     "published_at": "2026-12-28T22:59:59Z",
-    "notes": "bump de versao sem diff funcional (mesmo conteudo de 0.6.0)"
+    "notes": "Near-duplicate detection (DUP_CANDIDATE report-only) + consolidation flow explicito"
   },
   {
     "version": "0.7.0",
     "tag": "v0.7.0",
     "commit": "270330b0a315e968f3e4f3cd462dd53c43cf3a6b",
     "publish_at": "2026-12-29T17:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: commit e mesmo feature de 0.6.x (update-notice), nota original nao correspondia; replanejar"
+    "status": "pending",
+    "notes": "Change history append-only + memory_history + stale/conflict candidates (report-only)"
   },
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
     "commit": "bf07184f8eaacacaf44b57eb6bf935ff487f2d64",
     "publish_at": "2026-12-29T19:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: commit e mesmo feature de 0.6.x (update-notice), nota original nao correspondia; replanejar"
+    "status": "pending",
+    "notes": "Memory decay (report-only, DECAY_CANDIDATE no doctor)"
   },
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
     "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
     "publish_at": "2026-12-30T17:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: commit real e fix(auto-capture) skip turno trivial + cap dedupe; nota original nao correspondia; replanejar"
+    "status": "held",
+    "notes": "HELD: commit e171b44 tem package.json=1.0.1 e changelog acumulado 0.8.0-1.0.1; publicar esta tag sairia com versao errada. Replanejar (split ou publicar como 1.0.1)."
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
     "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
     "publish_at": "2026-12-30T19:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
+    "status": "held",
+    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
     "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
     "publish_at": "2026-12-31T17:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
+    "status": "held",
+    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
     "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
     "publish_at": "2026-12-31T19:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
+    "status": "held",
+    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
     "commit": "e171b44c6d66580ed44ad4368278b53494c48956",
     "publish_at": "2027-01-01T17:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: duplicata de commit (e171b44); replanejar"
+    "status": "held",
+    "notes": "HELD: mesmo commit de 0.8.0 (e171b44, package.json=1.0.1). Replanejar."
   },
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
     "commit": "1e8d74411ee89714cb3d02402f588eddaf03ebbb",
     "publish_at": "2027-01-01T19:00:00Z",
-    "status": "skipped",
-    "notes": "SKIPPED: commit real e fix(auto-capture) (mesmo tema de e171b44), nota original nao correspondia; replanejar"
+    "status": "held",
+    "notes": "HELD: commit real (fix auto-capture), mas package.json=1.0.1 e conflita com e171b44 tambem 1.0.1. Replanejar versao/ordem."
   }
 ]
