@@ -14,7 +14,7 @@
     "publish_at": "2026-12-28T18:00:00Z",
     "status": "published",
     "published_at": "2026-12-28T22:59:27Z",
-    "notes": "Memory lifecycle metadata + memory_transition + archive policy + update-notice/check"
+    "notes": "Update notice/check + memory lifecycle metadata + memory_transition + archive policy"
   },
   {
     "version": "0.6.1",
@@ -28,67 +28,65 @@
   {
     "version": "0.7.0",
     "tag": "v0.7.0",
-    "commit": "270330b0a315e968f3e4f3cd462dd53c43cf3a6b",
+    "commit": "14e1baf16e93f394d7f0b1abe3b4e85ab3849464",
     "publish_at": "2026-12-29T17:00:00Z",
     "status": "pending",
-    "notes": "Change history append-only + memory_history + stale/conflict candidates (report-only)"
+    "notes": "Change history + stale/conflict candidates + policy minima injetada no prompt + update-notice semver (sem falso positivo downgrade)"
   },
   {
     "version": "0.7.1",
     "tag": "v0.7.1",
-    "commit": "bf07184f8eaacacaf44b57eb6bf935ff487f2d64",
+    "commit": "cb401e43a9b7e1db9d9bf1d91602da45285a6a78",
     "publish_at": "2026-12-29T19:00:00Z",
     "status": "pending",
-    "notes": "Memory decay (report-only, DECAY_CANDIDATE no doctor)"
+    "notes": "Memory decay (report-only, DECAY_CANDIDATE no doctor) + policy minima + semver fix"
   },
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "3558e44ffd85ce73e5f463805f8f7900a93b496f",
+    "commit": "e09061fba7cb2fb2b34edfa8f9e81947802c9fe5",
     "publish_at": "2026-12-30T17:00:00Z",
     "status": "pending",
-    "notes": "Context Engine v1: recall scored + budgets + trace why_recalled + pack injection"
+    "notes": "Memory Context Engine v1 (recall scored/budgetado + trace why_recalled + pack compacto) + policy minima + semver fix"
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "9ffe3cb09cdc69af159f4888c05c854c34276cd3",
+    "commit": "164bd2612655137d65b9999faddac1a229d25582",
     "publish_at": "2026-12-30T19:00:00Z",
     "status": "pending",
-    "notes": "Memory graph layer 1 (entity links + neighbors) integrado ao recall"
+    "notes": "Memory graph layer 1 (entity links + neighbors) integrado ao recall + policy minima + semver fix"
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "6c8856aeb2516ea262fd55d9cb7e08b5d251bb74",
+    "commit": "a5f45ac1d6e461f9a287c74d50539d64c53a0c5d",
     "publish_at": "2026-12-31T17:00:00Z",
     "status": "pending",
-    "notes": "Memory consolidation/promote + curated memory"
+    "notes": "Memory consolidation/promote + curated memory + policy minima + semver fix"
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "51977b74ccf5c9c35d17d56ec53f195b5c5331a8",
+    "commit": "1f62230de23a9190deb726464e66ea7c5fdabc93",
     "publish_at": "2026-12-31T19:00:00Z",
     "status": "pending",
-    "notes": "Memory optimization (prune/dedupe/decay/merge report-only + apply seguro)"
+    "notes": "Memory optimization (prune/dedupe/decay/merge report-only + apply seguro) + policy minima + semver fix"
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "c07e7b24def1c598c51442ee9802fef01410ece6",
+    "commit": "03136762dd0ccf67fa5e47b4f17b4d70b931c4ac",
     "publish_at": "2027-01-01T17:00:00Z",
     "status": "pending",
-    "notes": "Stable memory contract v1 (schema/metadata/api/errors/exit codes/guarantees)"
+    "notes": "Stable memory contract v1 (schema/metadata/api/errors/exit codes/guarantees) + policy minima + semver fix"
   },
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "8d4c3324f15194cc16e81e9b3feecbe8fc219d4b",
+    "commit": "e8c0703b281e59be9a7d97d8239bf6e905f9e9c3",
     "publish_at": "2027-01-01T19:00:00Z",
     "status": "pending",
-    "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final)"
+    "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final) + policy minima + semver fix"
   }
 ]
-
-
