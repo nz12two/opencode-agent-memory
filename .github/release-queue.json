@@ -44,7 +44,7 @@
   {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "0589601e58bc41bf0d48e9141715e3271d75d633",
+    "commit": "3558e44ffd85ce73e5f463805f8f7900a93b496f",
     "publish_at": "2026-12-30T17:00:00Z",
     "status": "pending",
     "notes": "Context Engine v1: recall scored + budgets + trace why_recalled + pack injection"
@@ -52,7 +52,7 @@
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
-    "commit": "993620d5f57970486999cd3a2cf1f269f17dd14b",
+    "commit": "9ffe3cb09cdc69af159f4888c05c854c34276cd3",
     "publish_at": "2026-12-30T19:00:00Z",
     "status": "pending",
     "notes": "Memory graph layer 1 (entity links + neighbors) integrado ao recall"
@@ -60,7 +60,7 @@
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "e339b6ff4b6f9351f61c2c2ef66ca370410e2a38",
+    "commit": "6c8856aeb2516ea262fd55d9cb7e08b5d251bb74",
     "publish_at": "2026-12-31T17:00:00Z",
     "status": "pending",
     "notes": "Memory consolidation/promote + curated memory"
@@ -68,7 +68,7 @@
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
-    "commit": "757e7fb13b317217d8b508f5df274964843d22b0",
+    "commit": "51977b74ccf5c9c35d17d56ec53f195b5c5331a8",
     "publish_at": "2026-12-31T19:00:00Z",
     "status": "pending",
     "notes": "Memory optimization (prune/dedupe/decay/merge report-only + apply seguro)"
@@ -76,7 +76,7 @@
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
-    "commit": "7af703b99dfce08e349af3ebaf07bc3e7f62f5e5",
+    "commit": "c07e7b24def1c598c51442ee9802fef01410ece6",
     "publish_at": "2027-01-01T17:00:00Z",
     "status": "pending",
     "notes": "Stable memory contract v1 (schema/metadata/api/errors/exit codes/guarantees)"
@@ -84,10 +84,11 @@
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
-    "commit": "71e725b9f21f942ad91e71dd659f15b81c554a86",
+    "commit": "8d4c3324f15194cc16e81e9b3feecbe8fc219d4b",
     "publish_at": "2027-01-01T19:00:00Z",
     "status": "pending",
     "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final)"
   }
 ]
+
 
