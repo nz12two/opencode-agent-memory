@@ -28,6 +28,12 @@ ${disableGlobal
 - project: this codebase (conventions, architecture, commands).
 Blocks with inject:false are listed on demand but not loaded; memory_get loads one.
 </memory_scopes>
+
+<memory_policy>
+- Before writing a durable fact: memory_search first (anti-duplicate), then memory_set/memory_replace when you learn it (not at session end).
+- Keep only durable, owner-stated facts that change future answers. Never store secrets/credentials, and don't store what code, git, or docs already answer.
+- Correct in place (memory_replace/supersede). Don't append duplicates. Never narrate what you stored.
+</memory_policy>
 </memory_instructions>`;
 }
 

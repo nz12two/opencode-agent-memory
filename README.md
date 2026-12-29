@@ -154,8 +154,8 @@ inject: false
 
 ### Teach your agent the rules (recommended)
 
-The plugin gives the model tools; the *policy* is yours to state. Paste something like this
-into your `AGENTS.md` / agent instructions:
+The plugin injects a minimal usage policy by default. If you want stricter or project-specific
+rules, paste something like this into your `AGENTS.md` / agent instructions:
 
 ```text
 Memory:
@@ -184,7 +184,7 @@ Ask your agent to do this (or do it manually):
 3. Save and restart OpenCode.
 
 OpenCode resolves the npm package on restart. To pin a version, use
-`"@nz12two/opencode-agent-memory@0.5.2"` instead of `@latest`.
+`"@nz12two/opencode-agent-memory@1.0.1"` instead of `@latest`.
 
 ### Update
 
@@ -263,10 +263,10 @@ Each block is a markdown file with YAML frontmatter:
 Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
 compact it with `memory_replace` or raise the limit deliberately.
 
-## Development baseline (0.5.2, measured)
+## Development baseline (1.0.1, measured)
 
 - Runtime/build: Bun (`bun run typecheck`, `bun run build`), TypeScript `tsc --noEmit`.
-- Tests: `bun test` (133 pass / 0 fail, 8 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
+- Tests: `bun test` (160 pass / 0 fail, 9 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
 - Local-first: memory/journal stored as local markdown/JSON sidecars; no required external service.
 
 ## License

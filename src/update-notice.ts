@@ -145,6 +145,14 @@ export async function resolveUpdateNotice(args: {
   }
 
   if (prev.lastSeenVersion === currentVersion) return null;
+  const comparable = Boolean(parseSemver(currentVersion) && parseSemver(prev.lastSeenVersion));
+  const isUpgrade = comparable
+    ? isNewerVersion(currentVersion, prev.lastSeenVersion)
+    : prev.lastSeenVersion !== currentVersion; // fallback sem semver: mantém comportamento antigo
+  if (!isUpgrade) {
+    // downgrade (ou igual não-semver): silencioso, sem regredir baseline
+    return null;
+  }
 
   const changelog = extractChangelogForVersion(args.changelogMarkdown, currentVersion);
   const message = buildUpdateNoticeMessage({

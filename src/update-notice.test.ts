@@ -153,6 +153,21 @@ describe("resolveUpdateNotice anti-spam", () => {
     expect(res).toBeNull();
     await expect(fs.stat(statePath)).rejects.toBeTruthy();
   });
+
+  test("downgrade => no notice, no regress", async () => {
+    const dir = await mkTmp();
+    const statePath = path.join(dir, "update-notice.json");
+    await fs.writeFile(statePath, JSON.stringify({ lastSeenVersion: "1.0.1", notifiedAt: "2026-12-27T00:00:00Z" }) + "\n", "utf8");
+    const res = await resolveUpdateNotice({
+      statePath,
+      currentVersion: "1.0.0",
+      changelogMarkdown: CHANGELOG,
+      now: () => "2026-12-28T00:00:00Z",
+    });
+    expect(res).toBeNull();
+    const state = JSON.parse(await fs.readFile(statePath, "utf8"));
+    expect(state.lastSeenVersion).toBe("1.0.1"); // no regress
+  });
 });
 
 
