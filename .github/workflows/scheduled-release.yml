@@ -13,7 +13,6 @@ on:
 permissions:
   contents: write
   actions: write
-  actions: write
 
 jobs:
   publish-due:
