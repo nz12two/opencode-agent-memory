@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0
+
+- **Dry-run de escrita**: memory_set, memory_replace e memory_promote aceitam dry_run:true (nao grava; mostra o que mudaria: chars antes/depois, over_limit, acao create/update/append).
+
+## 1.3.0
+
+- **Policy enforcement minima (declarativa)**: config memory.policy (mode: off|warn|block, equireSource, denyPatterns). Aplicada em memory_set, memory_replace (denyPatterns no conteudo novo) e memory_promote; bloqueia ou avisa sem DSL.
+
+## 1.2.0
+
+- **Export/Import de memoria**: memory_export (JSON versionado v1, blocos + metadados) e memory_import (seguro por padrao: dry_run:true, on_conflict=skip; sobrescreve so com overwrite). Sem sobrescrita silenciosa.
+
+## 1.1.0
+
+- **Context Simulator / Inspector (read-only)**: memory_simulate mostra o que entraria no recall para uma query (blocos injetados + hits de memory_search com score/budget + hits de journal_search com trace/why/score/origin). Sem mutacao.
+
 ## 1.0.1
 
 - **Fix retrieval trace**: fallback sem embedding agora usa score coerente com match exato (0.9) em vez de 0.5 com reason de "0.90 floor".

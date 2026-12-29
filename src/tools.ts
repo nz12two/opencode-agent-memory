@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import type { Info as ToolInfo } from "@opencode/plugin/promise/tool";
@@ -13,12 +14,39 @@ import type {
   MemoryWriteResult,
 } from "./memory";
 
+export type MemoryPolicy = {
+  mode: "off" | "warn" | "block";
+  requireSource?: boolean;
+  denyPatterns?: string[];
+};
+
 export type MemoryToolOptions = {
   disableGlobal?: boolean;
   scanJournalIntegrity?: () => Promise<string[]>;
   journalCacheStats?: () => Promise<{ loaded: boolean; dirty: boolean; entries: number; cacheFile: string; cacheFileExists: boolean }>;
   journalStats?: () => Promise<{ entries: number; sidecars: number }>;
+  policy?: MemoryPolicy;
 };
+
+function checkMemoryPolicy(policy: MemoryPolicy | undefined, value: string, source: string | undefined): { ok: boolean; warnings: string[]; blocked?: string } {
+  if (!policy || policy.mode === "off") return { ok: true, warnings: [] };
+  const warnings: string[] = [];
+  if (policy.requireSource && !(source ?? "").trim()) {
+    const msg = "policy: source is required";
+    if (policy.mode === "block") return { ok: false, warnings, blocked: msg };
+    warnings.push(msg);
+  }
+  for (const pat of policy.denyPatterns ?? []) {
+    let re: RegExp;
+    try { re = new RegExp(pat, "i"); } catch { continue; }
+    if (re.test(value)) {
+      const msg = `policy: value matches denyPatterns (${pat})`;
+      if (policy.mode === "block") return { ok: false, warnings, blocked: msg };
+      warnings.push(msg);
+    }
+  }
+  return { ok: true, warnings };
+}
 
 const labelSchema = {
   type: "string",
@@ -115,6 +143,7 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         },
         source: { type: "string", description: "Provenance/source (e.g. user, agent, import, consolidation)." },
         confidence: { type: "number", minimum: 0, maximum: 1, description: "Confidence 0..1 (optional)." },
+        dry_run: { type: "boolean", description: "Se true, nao grava; retorna o que mudaria." },
       },
       required: ["label", "value"],
       additionalProperties: false,
@@ -130,9 +159,28 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         ifMtime?: number;
         source?: string;
         confidence?: number;
+        dry_run?: boolean;
       };
       // Default to "project" for mutations (safer default)
       const scope = (args.scope ?? "project") as MemoryScope;
+      const policy = checkMemoryPolicy(opts?.policy, args.value, args.source);
+      if (!policy.ok) return { content: `BLOCKED: ${policy.blocked}` };
+      const policyWarn = policy.warnings.length ? `\npolicy_warnings: ${policy.warnings.join("; ")}` : "";
+      if (args.dry_run) {
+        let existing: MemoryBlock | undefined;
+        try { existing = await store.getBlock(scope, args.label); } catch { existing = undefined; }
+        const limit = args.limit ?? existing?.limit ?? 2000;
+        const over = args.value.length > limit;
+        return {
+          content: [
+            `DRY-RUN (no write): ${existing ? "update" : "create"} ${scope}:${args.label}`,
+            `chars=${args.value.length}/${limit} over_limit=${over}`,
+            existing ? `previous_chars=${existing.value.length}` : "previous_chars=0 (new block)",
+            args.ifMtime !== undefined ? `ifMtime=${args.ifMtime}` : "ifMtime=(none)",
+            ...(policy.warnings.length ? [`policy_warnings: ${policy.warnings.join("; ")}`] : []),
+          ].join("\n"),
+        };
+      }
       const result = await store.setBlock(scope, args.label, args.value, {
         description: args.description,
         limit: args.limit,
@@ -141,7 +189,9 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         source: args.source,
         confidence: args.confidence,
       });
-      return formatWriteResult("Updated", result);
+      const out = formatWriteResult("Updated", result);
+      if (policyWarn) return { content: out.content + policyWarn };
+      return out;
     },
   };
 }
@@ -251,6 +301,7 @@ export function MemoryReplace(store: MemoryStore, opts?: MemoryToolOptions): Too
         },
         limit: { type: "integer", minimum: 1 },
         inject: { type: "boolean" },
+        dry_run: { type: "boolean", description: "Se true, nao grava; valida/aplica as edicoes em memoria e mostra o resultado." },
       },
       required: ["label"],
       additionalProperties: false,
@@ -264,6 +315,7 @@ export function MemoryReplace(store: MemoryStore, opts?: MemoryToolOptions): Too
         edits?: MemoryEdit[];
         limit?: number;
         inject?: boolean;
+        dry_run?: boolean;
       };
       // Default to "project" for mutations (safer default)
       const scope = (args.scope ?? "project") as MemoryScope;
@@ -274,6 +326,31 @@ export function MemoryReplace(store: MemoryStore, opts?: MemoryToolOptions): Too
           : undefined;
       if (!edits) {
         throw new Error("memory_replace requires oldText/newText or a non-empty edits array.");
+      }
+      if (args.dry_run) {
+        const block = await store.getBlock(scope, args.label);
+        let next = block.value;
+        for (let i = 0; i < edits.length; i++) {
+          const e = edits[i]!;
+          if (!e.oldText) throw new Error(`edits[${i}].oldText must not be empty.`);
+          if (!next.includes(e.oldText)) throw new Error(`oldText not found in ${scope}:${args.label} (edit ${i}).`);
+          next = next.replace(e.oldText, e.newText);
+        }
+        const limit = args.limit ?? block.limit;
+        const policy = checkMemoryPolicy(opts?.policy ? { ...opts.policy, requireSource: false } : undefined, next, undefined);
+        if (!policy.ok) return { content: `BLOCKED: ${policy.blocked}` };
+        return {
+          content: [
+            `DRY-RUN (no write): would update ${scope}:${args.label}`,
+            `edits=${edits.length} chars_before=${block.value.length} chars_after=${next.length}/${limit} over_limit=${next.length > limit}`,
+            ...(policy.warnings.length ? [`policy_warnings: ${policy.warnings.join("; ")}`] : []),
+          ].join("\n"),
+        };
+      }
+      // denyPatterns check on newText payload (best-effort; full post-replace check happens in dry_run)
+      for (const e of edits) {
+        const p = checkMemoryPolicy(opts?.policy ? { ...opts.policy, requireSource: false } : undefined, e.newText, undefined);
+        if (!p.ok) return { content: `BLOCKED: ${p.blocked}` };
       }
       const result = await store.replaceManyInBlock(scope, args.label, edits, {
         limit: args.limit,
@@ -442,6 +519,118 @@ export function MemorySearch(store: MemoryStore, opts?: MemoryToolOptions): Tool
   };
 }
 
+export function MemorySimulate(store: MemoryStore, journal: JournalStore | undefined | (() => JournalStore | undefined), opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_simulate",
+    description:
+      "Dry-run do recall: mostra quais blocos seriam injetados e quais hits memory/journal uma query traria " +
+      "(com score/why/budget). Read-only; nao grava nada. Use para debugar por que uma memoria entrou/nao entrou.",
+    input: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Texto da consulta a simular." },
+        scope: { type: "string", enum: [...scopeValues, "all"], description: "Escopo (default: all)." },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Max hits por fonte (default 10)." },
+        max_chars: { type: "integer", minimum: 100, maximum: 50000, description: "Budget de chars para memory_search (default 4000)." },
+        journal_limit: { type: "integer", minimum: 1, maximum: 20, description: "Max hits do journal (default 5)." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    async execute(args) {
+      const input = args as { query: string; scope?: MemoryScope | "all"; limit?: number; max_chars?: number; journal_limit?: number };
+      const query = (input.query ?? "").trim();
+      if (!query) throw new Error("query is required");
+      const scope = input.scope ?? "all";
+      const limit = Math.min(Math.max(input.limit ?? 10, 1), 50);
+      const maxChars = Math.min(Math.max(input.max_chars ?? 4000, 100), 50000);
+      const journalLimit = Math.min(Math.max(input.journal_limit ?? 5, 1), 20);
+      const scopes: MemoryScope[] = scope === "all" ? (disableGlobal ? ["project"] : ["project", "global"]) : [scope as MemoryScope];
+
+      const injected: Array<Record<string, unknown>> = [];
+      let injectedChars = 0;
+      for (const s of scopes) {
+        let blocks: MemoryBlock[] = [];
+        try { blocks = await store.listBlocks(s); } catch { blocks = []; }
+        for (const b of blocks) {
+          if (b.inject === false) continue;
+          injected.push({ scope: b.scope, label: b.label, chars: b.value.length, limit: b.limit, state: b.state ?? "active", over: b.value.length > b.limit });
+          injectedChars += b.value.length;
+        }
+      }
+
+      let memoryHits: Array<Record<string, unknown>> = [];
+      try {
+        const needle = foldText(query);
+        const qTokens = needle.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+        const blocks = await store.listBlocks(scope === "all" ? "all" : (scope as MemoryScope));
+        const scored: Array<{ score: number; scope: string; label: string; index: number; line: string; state: string; chars: number }> = [];
+        const now = Date.now();
+        for (const block of blocks) {
+          if (block.state === "archived") continue;
+          const lines = block.value.split("\n");
+          const ageDays = Math.max(0, (now - block.lastModified.getTime()) / 86400000);
+          const recency = Math.max(0, 1 - ageDays / 180);
+          const conf = typeof block.confidence === "number" ? block.confidence : 0.5;
+          const metaBoost = (block.scope === "project" ? 0.15 : 0) + (block.state === "active" ? 0.1 : 0) + recency * 0.1 + conf * 0.05;
+          for (const [index, line] of lines.entries()) {
+            const hay = foldText(line);
+            if (!hay.includes(needle) && !qTokens.some((t) => hay.includes(t))) continue;
+            const hitCount = qTokens.length > 0 ? qTokens.filter((t) => hay.includes(t)).length : 1;
+            const overlap = qTokens.length > 0 ? hitCount / qTokens.length : 1;
+            const exact = hay.includes(needle) ? 0.5 : 0;
+            scored.push({ score: exact + overlap + metaBoost, scope: block.scope, label: block.label, index: index + 1, line: line.trim().slice(0, 200), state: block.state ?? "active", chars: line.length });
+          }
+        }
+        scored.sort((a, b) => b.score - a.score);
+        let used = 0;
+        for (const m of scored) {
+          if (memoryHits.length >= limit) break;
+          const cost = m.line.length + 40;
+          if (used + cost > maxChars && memoryHits.length > 0) { memoryHits.push({ budget_cut: true, remaining: scored.length - memoryHits.length }); break; }
+          memoryHits.push({ score: Number(m.score.toFixed(3)), scope: m.scope, label: m.label, line: m.index, state: m.state, snippet: m.line });
+          used += cost;
+        }
+        if (memoryHits.length === 0) memoryHits = [{ matches: 0 }];
+      } catch (e: any) {
+        memoryHits = [{ error: e?.message ?? String(e) }];
+      }
+
+      let journalHits: Array<Record<string, unknown>> = [];
+      try {
+        const j = typeof journal === "function" ? journal() : journal;
+        if (!j) {
+          journalHits = [{ disabled: true, note: "journal disabled (config journal.enabled=false)" }];
+        } else {
+        const jScope = scope === "all" ? undefined : (scope as "global" | "project");
+        const res = await (j as any).search({ text: query, scope: jScope, limit: journalLimit, trace: true });
+        const entries = (res.entries ?? []) as any[];
+        const traces = (res.trace ?? []) as any[];
+        const traceById = new Map(traces.map((t: any) => [t.id, t]));
+        journalHits = entries.map((e: any) => {
+          const t = traceById.get(e.id) ?? {};
+          return { id: e.id, scope: e.scope, project: e.project, title: e.title, created: e.created, why: t.reason ?? null, score: t.score ?? null, origin: t.origin ?? null, bm25: t.bm25 ?? null, cosine: t.cosine ?? null };
+        });
+        }
+      } catch (e: any) {
+        journalHits = [{ error: e?.message ?? String(e) }];
+      }
+
+      const out = {
+        query,
+        scope,
+        injected: { count: injected.length, chars: injectedChars, blocks: injected },
+        memory_search: { count: memoryHits.filter((h) => !h.budget_cut && !h.error && h.matches !== 0).length, budget_chars: maxChars, hits: memoryHits },
+        journal_search: { count: journalHits.filter((h) => !h.error).length, trace: true, hits: journalHits },
+        note: "Read-only. 'injected' = blocos inject:true carregados no prompt. 'memory_search/journal_search' = hits que a query traria agora.",
+      };
+      return { content: JSON.stringify(out, null, 2) };
+    },
+  };
+}
+
 export function MemoryArchive(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
   const disableGlobal = opts?.disableGlobal === true;
   const scopeValues = disableGlobal
@@ -505,18 +694,26 @@ export function MemoryPromote(store: MemoryStore, opts?: MemoryToolOptions): Too
         source: { type: "string", description: "Provenance (e.g. journal:..., user, agent)." },
         confidence: { type: "number", minimum: 0, maximum: 1 },
         reason: { type: "string", description: "Why this lesson is durable." },
+        dry_run: { type: "boolean", description: "Se true, nao grava; mostra o destino e o tamanho final." },
       },
       required: ["label", "value", "source"],
       additionalProperties: false,
     },
     async execute(input) {
-      const args = input as { label: string; scope?: MemoryScope; value: string; source: string; confidence?: number; reason?: string };
+      const args = input as { label: string; scope?: MemoryScope; value: string; source: string; confidence?: number; reason?: string; dry_run?: boolean };
       const scope = (args.scope ?? "project") as MemoryScope;
       const existing = await store.getBlock(scope, args.label).catch(() => null);
       const next = existing ? (existing.value + "\n\n- " + args.value) : ("- " + args.value);
+      const policy = checkMemoryPolicy(opts?.policy, next, args.source);
+      if (!policy.ok) return { content: `BLOCKED: ${policy.blocked}` };
+      const policyWarn = policy.warnings.length ? ` policy_warnings=${policy.warnings.join("; ")}` : "";
+      if (args.dry_run) {
+        const limit = existing?.limit ?? 2000;
+        return { content: `DRY-RUN (no write): would promote into ${scope}:${args.label} action=${existing ? "append" : "create"} chars=${next.length}/${limit} source=${args.source}${args.reason ? ` reason=${args.reason}` : ""}${policyWarn}` };
+      }
       const res = await store.setBlock(scope, args.label, next, { source: args.source, confidence: args.confidence, state: "active" });
       const msg = args.reason ? ` reason=${args.reason}` : "";
-      return { content: `Promoted lesson into ${res.scope}:${res.label} (chars=${res.chars}/${res.limit}, source=${args.source}${msg}).` };
+      return { content: `Promoted lesson into ${res.scope}:${res.label} (chars=${res.chars}/${res.limit}, source=${args.source}${msg}).${policyWarn}` };
     },
   };
 }
@@ -681,6 +878,138 @@ export type JournalContext = {
   directory: string;
   getModel(sessionID: string): { model: string; provider: string } | undefined;
 };
+
+export function MemoryExport(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_export",
+    description:
+      "Exporta blocos de memoria para JSON versionado (backup/migracao). Read-only. " +
+      "Formato estavel (v1) com metadados; use memory_import para restaurar.",
+    input: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: [...scopeValues, "all"], description: "Escopo (default: all)." },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { scope?: MemoryScope | "all" };
+      const scope = args.scope ?? "all";
+      const scopes: MemoryScope[] = scope === "all" ? (disableGlobal ? ["project"] : ["project", "global"]) : [scope as MemoryScope];
+      const blocks: Array<Record<string, unknown>> = [];
+      for (const s of scopes) {
+        let list: MemoryBlock[] = [];
+        try { list = await store.listBlocks(s); } catch { list = []; }
+        for (const b of list) {
+          blocks.push({
+            scope: b.scope, label: b.label, value: b.value,
+            description: b.description, limit: b.limit, inject: b.inject,
+            state: b.state ?? "active", source: b.source ?? null,
+            confidence: typeof b.confidence === "number" ? b.confidence : null,
+            created_at: b.createdAt ?? null,
+            updated_at: b.updatedAt ?? null,
+            last_modified: b.lastModified?.toISOString?.() ?? null,
+            use_count: b.useCount ?? 0,
+            last_used_at: b.lastUsedAt ?? null,
+            superseded_by: b.supersededBy ?? null,
+            state_reason: b.stateReason ?? null,
+          });
+        }
+      }
+      const payload = {
+        format: "opencode-agent-memory-export",
+        version: 1,
+        exported_at: new Date().toISOString(),
+        scope,
+        count: blocks.length,
+        blocks,
+      };
+      return { content: JSON.stringify(payload, null, 2) };
+    },
+  };
+}
+
+export function MemoryImport(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
+  const disableGlobal = opts?.disableGlobal === true;
+  const scopeValues = disableGlobal ? (["project"] as const) : (["global", "project"] as const);
+  return {
+    name: "memory_import",
+    description:
+      "Importa blocos de memoria de um export JSON (v1). Seguro por padrao: dry_run=true (nao grava). " +
+      "Conflitos nao sobrescrevem sem on_conflict='overwrite'.",
+    input: {
+      type: "object",
+      properties: {
+        data: { type: "string", description: "JSON do export (conteudo)." },
+        path: { type: "string", description: "Caminho para arquivo JSON de export (alternativa a data)." },
+        dry_run: { type: "boolean", description: "Default true. Se true, nao grava; so reporta." },
+        on_conflict: { type: "string", enum: ["skip", "overwrite"], description: "O que fazer se bloco ja existe (default: skip)." },
+        scope: { type: "string", enum: [...scopeValues, "all"], description: "Filtra escopo importado (default: all)." },
+      },
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { data?: string; path?: string; dry_run?: boolean; on_conflict?: "skip" | "overwrite"; scope?: MemoryScope | "all" };
+      const dryRun = args.dry_run !== false; // default true
+      const onConflict = args.on_conflict ?? "skip";
+      const scopeFilter = args.scope ?? "all";
+      let raw = args.data;
+      if (!raw && args.path) {
+        raw = await fs.readFile(args.path, "utf8");
+      }
+      if (!raw || !raw.trim()) throw new Error("memory_import requires data or path");
+      let payload: any;
+      try { payload = JSON.parse(raw); } catch (e: any) { throw new Error(`invalid JSON: ${e?.message ?? e}`); }
+      if (payload?.format !== "opencode-agent-memory-export" || !Array.isArray(payload?.blocks)) {
+        throw new Error("invalid export format (expected opencode-agent-memory-export v1 with blocks[])");
+      }
+      const report: Array<Record<string, unknown>> = [];
+      let created = 0, updated = 0, skipped = 0, errors = 0;
+      for (const b of payload.blocks) {
+        const scope = b?.scope as MemoryScope;
+        const label = String(b?.label ?? "").trim();
+        if ((scope !== "global" && scope !== "project") || !label) { report.push({ action: "error", reason: "invalid scope/label", item: b }); errors++; continue; }
+        if (disableGlobal && scope === "global") { report.push({ action: "skip", scope, label, reason: "global disabled" }); skipped++; continue; }
+        if (scopeFilter !== "all" && scope !== scopeFilter) { report.push({ action: "skip", scope, label, reason: "scope filtered" }); skipped++; continue; }
+        const exists = await store.getBlock(scope, label).then(() => true).catch(() => false);
+        if (exists && onConflict === "skip") { report.push({ action: "skip", scope, label, reason: "exists" }); skipped++; continue; }
+        const action = exists ? "overwrite" : "create";
+        if (dryRun) {
+          report.push({ action: `dry_run:${action}`, scope, label, chars: String(b?.value ?? "").length });
+          if (exists) updated++; else created++;
+          continue;
+        }
+        try {
+          await store.setBlock(scope, label, String(b?.value ?? ""), {
+            description: typeof b?.description === "string" ? b.description : undefined,
+            limit: typeof b?.limit === "number" ? b.limit : undefined,
+            inject: typeof b?.inject === "boolean" ? b.inject : undefined,
+            source: typeof b?.source === "string" ? b.source : "import",
+            confidence: typeof b?.confidence === "number" ? b.confidence : undefined,
+          });
+          report.push({ action, scope, label });
+          if (exists) updated++; else created++;
+        } catch (e: any) {
+          report.push({ action: "error", scope, label, reason: e?.message ?? String(e) });
+          errors++;
+        }
+      }
+      return {
+        content: JSON.stringify({
+          dry_run: dryRun,
+          on_conflict: onConflict,
+          total: payload.blocks.length,
+          created, updated, skipped, errors,
+          note: dryRun ? "No write performed. Re-run with dry_run:false to apply." : "Import applied.",
+          items: report.slice(0, 200),
+          truncated: report.length > 200 ? report.length - 200 : 0,
+        }, null, 2),
+      };
+    },
+  };
+}
 
 export function MemoryDoctor(store: MemoryStore, opts?: MemoryToolOptions): ToolInfo {
   const disableGlobal = opts?.disableGlobal === true;

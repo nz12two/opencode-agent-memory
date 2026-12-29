@@ -38,6 +38,9 @@ import {
   MemoryRollback,
   MemoryRelated,
   MemoryPromote,
+  MemorySimulate,
+  MemoryExport,
+  MemoryImport,
 } from "./tools";
 import type { JournalContext } from "./tools";
 
@@ -207,20 +210,34 @@ const MemoryPlugin = Plugin.define({
     let eventsAbort: AbortController | undefined;
     let eventsTask: Promise<void> | undefined;
 
+    const memoryPolicy = config.memory?.policy
+      ? {
+          mode: (config.memory.policy.mode ?? "off") as "off" | "warn" | "block",
+          requireSource: config.memory.policy.requireSource === true,
+          denyPatterns: Array.isArray(config.memory.policy.denyPatterns)
+            ? config.memory.policy.denyPatterns.filter((x): x is string => typeof x === "string")
+            : [],
+        }
+      : undefined;
+    const memOpts = { disableGlobal, policy: memoryPolicy };
+
     const tools: ToolInfo[] = store
       ? [
-          MemoryList(store, { disableGlobal }),
-          MemoryGet(store, { disableGlobal }),
-          MemorySet(store, { disableGlobal }),
-          MemoryReplace(store, { disableGlobal }),
-          MemoryOversized(store, { disableGlobal }),
-          MemorySearch(store, { disableGlobal }),
-          MemoryArchive(store, { disableGlobal }),
-          MemoryTransition(store, { disableGlobal }),
-          MemoryHistory(store, { disableGlobal }),
-          MemoryRollback(store, { disableGlobal }),
-          MemoryRelated(store, { disableGlobal }),
-          MemoryPromote(store, { disableGlobal }),
+          MemoryList(store, memOpts),
+          MemoryGet(store, memOpts),
+          MemorySet(store, memOpts),
+          MemoryReplace(store, memOpts),
+          MemoryOversized(store, memOpts),
+          MemorySearch(store, memOpts),
+          MemorySimulate(store, () => journalStore, memOpts),
+          MemoryArchive(store, memOpts),
+          MemoryTransition(store, memOpts),
+          MemoryHistory(store, memOpts),
+          MemoryRollback(store, memOpts),
+          MemoryRelated(store, memOpts),
+          MemoryPromote(store, memOpts),
+          MemoryExport(store, memOpts),
+          MemoryImport(store, memOpts),
           MemoryDoctor(store, {
             disableGlobal,
             scanJournalIntegrity: async () => (journalStore ? journalStore.scanIntegrity() : []),

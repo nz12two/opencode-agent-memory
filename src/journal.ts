@@ -30,6 +30,13 @@ const ConfigSchema = z.looseObject({
     .looseObject({
       enabled: z.boolean().optional(),
       disable_global: z.boolean().optional(),
+      policy: z
+        .looseObject({
+          mode: z.enum(["off", "warn", "block"]).optional(),
+          requireSource: z.boolean().optional(),
+          denyPatterns: z.array(z.string()).optional(),
+        })
+        .optional(),
     })
     .optional(),
   observability: z
