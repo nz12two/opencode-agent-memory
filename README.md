@@ -4,9 +4,14 @@ Letta-style editable memory blocks + append-only journal for [OpenCode](https://
 Your agent keeps small, human-editable markdown blocks in context on every session, and can
 search past episodes (journal) on demand.
 
-Maintained by nz12two.
+Maintained by **nz12two**.
 
-## For AI agents — read this first
+## Authorship / Credits
+
+- **Original base (MIT):** [joshuadavidthomas/opencode-agent-memory](https://github.com/joshuadavidthomas/opencode-agent-memory) — Copyright (c) 2025 Josh Thomas.
+- **This fork / current work:** [nz12two/opencode-agent-memory](https://github.com/nz12two/opencode-agent-memory) — Copyright (c) 2026 nz12two. Substantial modifications, new behavior, and ongoing maintenance by nz12two; original MIT license and copyright notice are preserved.
+
+## For AI agents - read this first
 
 You are probably an agent installing or operating this for a human. The
 human path is below; this section is the contract you actually need.
