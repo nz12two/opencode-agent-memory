@@ -44,91 +44,100 @@
     "published_at": "2026-12-29T21:48:16Z"
   },
   {
+    "version": "0.7.5",
+    "tag": "v0.7.5",
+    "commit": "TBD-local-uncommitted",
+    "publish_at": "2026-12-29T21:00:00Z",
+    "status": "published",
+    "notes": "Hotfix: update-notice imperativo (agente avisa na primeira resposta quando há update disponível).",
+    "published_at": "2026-12-30T00:57:55Z"
+  },
+  {
     "version": "0.8.0",
     "tag": "v0.8.0",
-    "commit": "e09061fba7cb2fb2b34edfa8f9e81947802c9fe5",
-    "publish_at": "2026-12-30T17:00:00Z",
-    "status": "pending",
-    "notes": "Memory Context Engine v1 (recall scored/budgetado + trace why_recalled + pack compacto) + policy minima + semver fix"
+    "commit": "b972a13f88abe1425fbb32682a40dbb4ce687c77",
+    "publish_at": "2026-12-31T12:00:00Z",
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "0.8.1",
     "tag": "v0.8.1",
     "commit": "164bd2612655137d65b9999faddac1a229d25582",
     "publish_at": "2026-12-30T19:00:00Z",
-    "status": "pending",
-    "notes": "Memory graph layer 1 (entity links + neighbors) integrado ao recall + policy minima + semver fix"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "0.9.0",
     "tag": "v0.9.0",
-    "commit": "a5f45ac1d6e461f9a287c74d50539d64c53a0c5d",
-    "publish_at": "2026-12-31T17:00:00Z",
+    "commit": "b972a13f88abe1425fbb32682a40dbb4ce687c77",
+    "publish_at": "2026-12-30T12:00:00Z",
     "status": "pending",
-    "notes": "Memory consolidation/promote + curated memory + policy minima + semver fix"
+    "notes": "COMPACTADA (pacotão pré-virada): Memory Context Engine v1 (recall scored/budgetado + why_recalled + pack compacto) + graph layer 1 (entity links/neighbors) + consolidation/promote/curated memory + optimization report-only+apply seguro (prune/dedupe/decay/merge) + stable memory contract v1 + maintenance hardening (doctor fix/retention/reindex/migration) + memory_simulate (read-only) + export/import JSON v1 (dry_run default) + policy enforcement declarativa (memory.policy) + dry_run de escrita (set/replace/promote) + hardening injection (escape/control chars). Substitui a fila picada 0.8.0-1.4.1. (fix update-notice já saiu na 0.7.5)"
   },
   {
     "version": "0.9.1",
     "tag": "v0.9.1",
     "commit": "1f62230de23a9190deb726464e66ea7c5fdabc93",
     "publish_at": "2026-12-31T19:00:00Z",
-    "status": "pending",
-    "notes": "Memory optimization (prune/dedupe/decay/merge report-only + apply seguro) + policy minima + semver fix"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.0.0",
     "tag": "v1.0.0",
     "commit": "03136762dd0ccf67fa5e47b4f17b4d70b931c4ac",
     "publish_at": "2027-01-01T17:00:00Z",
-    "status": "pending",
-    "notes": "Stable memory contract v1 (schema/metadata/api/errors/exit codes/guarantees) + policy minima + semver fix"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.0.1",
     "tag": "v1.0.1",
     "commit": "e8c0703b281e59be9a7d97d8239bf6e905f9e9c3",
     "publish_at": "2027-01-01T19:00:00Z",
-    "status": "pending",
-    "notes": "Maintenance hardening (doctor fix + retention/reindex + migration seguro + hardening final) + policy minima + semver fix"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.1.0",
     "tag": "v1.1.0",
     "commit": "c913f704649059b94451662211486dd9f605037d",
     "publish_at": "2027-01-02T17:00:00Z",
-    "status": "pending",
-    "notes": "Context Simulator/Inspector read-only (memory_simulate: injected+memory_search+journal trace/why/budget)"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.2.0",
     "tag": "v1.2.0",
     "commit": "79f589dc83ad9db8f16af63d68cec15789dbf655",
     "publish_at": "2027-01-02T19:00:00Z",
-    "status": "pending",
-    "notes": "Export/Import memoria (JSON v1; import dry_run default + on_conflict skip/overwrite)"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.3.0",
     "tag": "v1.3.0",
     "commit": "a397166cdff111476a089dfa2f5aca36981b47a4",
     "publish_at": "2027-01-03T17:00:00Z",
-    "status": "pending",
-    "notes": "Policy enforcement minima declarativa (memory.policy mode/requireSource/denyPatterns) em set/replace/promote"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.4.0",
     "tag": "v1.4.0",
     "commit": "5bfee3dc5861141cb47f0040eaea51d0bb7fdb4b",
     "publish_at": "2027-01-03T19:00:00Z",
-    "status": "pending",
-    "notes": "Dry-run de escrita (dry_run:true em memory_set/replace/promote)"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   },
   {
     "version": "1.4.1",
     "tag": "v1.4.1",
     "commit": "b972a13f88abe1425fbb32682a40dbb4ce687c77",
     "publish_at": "2027-01-04T17:00:00Z",
-    "status": "pending",
-    "notes": "fix: harden memory/journal injection (escape rendered content + reject control chars)"
+    "status": "superseded",
+    "notes": "Superseded: conteúdo compactado na 0.9.0 (2026-12-30)."
   }
 ]

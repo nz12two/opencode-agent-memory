@@ -92,10 +92,11 @@ export function buildAvailableUpdateMessage(args: {
 }): string {
   return [
     "<plugin_update_available>",
-    `Há nova versão do plugin de memória no npm: ${args.currentVersion} → ${args.latestVersion} (${args.packageName}).`,
-    "Avise o usuário UMA VEZ, de forma curta e natural, nesta primeira resposta. Não repita esse aviso depois.",
-    "Pergunte se ele quer atualizar agora. Não atualize sozinho.",
+    `AÇÃO OBRIGATÓRIA (não ignore): há nova versão do plugin de memória no npm: ${args.currentVersion} → ${args.latestVersion} (${args.packageName}).`,
+    "Na SUA PRÓXIMA RESPOSTA ao usuário, comece avisando isso em 1 linha curta e natural (ex.: \"ei, saiu atualização do plugin de memória: 0.6.0 → 0.7.1\").",
+    "Depois pergunte se ele quer atualizar agora. Não atualize sozinho.",
     "Se ele pedir para atualizar: explique o comando adequado ao setup dele (npm/bun install do pacote, ou atualizar o vendor local) e só execute com confirmação.",
+    "Não repita o aviso nas respostas seguintes.",
     "</plugin_update_available>",
   ].join("\n");
 }
