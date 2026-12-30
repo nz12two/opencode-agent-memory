@@ -73,8 +73,9 @@
     "tag": "v0.9.0",
     "commit": "6d453db9cca18b597c19695caa2c4a0514044e02",
     "publish_at": "2026-12-30T12:00:00Z",
-    "status": "pending",
-    "notes": "COMPACTADA (pacotão pré-virada, pronto pra publicar hoje): Memory Context Engine v1 (recall scored/budgetado + why_recalled + pack compacto) + graph layer 1 (entity links/neighbors) + consolidation/promote/curated memory + optimization report-only+apply seguro (prune/dedupe/decay/merge) + stable memory contract v1 + maintenance hardening (doctor fix/retention/reindex/migration) + memory_simulate (read-only) + export/import JSON v1 (dry_run default) + policy enforcement declarativa (memory.policy) + dry_run de escrita (set/replace/promote) + hardening injection (escape/control chars). Substitui a fila picada 0.8.0-1.4.1. (fix update-notice já saiu na 0.7.5)"
+    "status": "published",
+    "notes": "COMPACTADA (pacotão pré-virada, pronto pra publicar hoje): Memory Context Engine v1 (recall scored/budgetado + why_recalled + pack compacto) + graph layer 1 (entity links/neighbors) + consolidation/promote/curated memory + optimization report-only+apply seguro (prune/dedupe/decay/merge) + stable memory contract v1 + maintenance hardening (doctor fix/retention/reindex/migration) + memory_simulate (read-only) + export/import JSON v1 (dry_run default) + policy enforcement declarativa (memory.policy) + dry_run de escrita (set/replace/promote) + hardening injection (escape/control chars). Substitui a fila picada 0.8.0-1.4.1. (fix update-notice já saiu na 0.7.5)",
+    "published_at": "2026-12-30T18:28:01Z"
   },
   {
     "version": "0.9.1",
