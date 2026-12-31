@@ -22,7 +22,7 @@ human path is below; this section is the contract you actually need.
 
 1. In `~/.config/opencode/opencode.jsonc`, add
    `"@nz12two/opencode-agent-memory@latest"` to the `"plugin"` array.
-   To pin a version, use `"@nz12two/opencode-agent-memory@0.5.3"`.
+   To pin a version, use `"@nz12two/opencode-agent-memory@<version>"` (`CHANGELOG.md` ships inside the package; per-version notes live in the repo at https://github.com/nz12two/opencode-agent-memory/tree/main/docs/releases ).
 2. Restart OpenCode - plugins load at boot only, and OpenCode resolves the
    npm package on restart.
 3. Smoke test: `memory_list` answers; write a throwaway block with
@@ -189,10 +189,11 @@ Ask your agent to do this (or do it manually):
 3. Save and restart OpenCode.
 
 OpenCode resolves the npm package on restart. To pin a version, use
-`"@nz12two/opencode-agent-memory@1.0.1"` instead of `@latest`.
+`"@nz12two/opencode-agent-memory@<version>"` (the exact version you validated) instead of `@latest`. The package includes `CHANGELOG.md`; per-version notes: https://github.com/nz12two/opencode-agent-memory/tree/main/docs/releases .
 
 ### Update
 
+- **Updating never deletes your memory.** The npm package ships only plugin code (`dist/` + `CHANGELOG.md`); your data lives outside the package — global blocks in `~/.config/opencode/memory/`, project blocks in `.opencode/memory/`, the journal in `~/.config/opencode/journal/`, and config in `~/.config/opencode/agent-memory.json`. A package update replaces code only. Schema migrations are dry-run by default and back up before applying.
 - On `@latest`: restart OpenCode (re-resolves). If it sticks on an old version, clear the bun/OpenCode package cache and reopen.
 - On a pinned version: bump the version number and restart.
 - Publishing to npm makes the version available; users only get it when their client resolves again (not an instant push).
@@ -268,10 +269,14 @@ Each block is a markdown file with YAML frontmatter:
 Writes above `limit` succeed; the block is flagged `over_limit` next session so the agent can
 compact it with `memory_replace` or raise the limit deliberately.
 
-## Development baseline (1.0.1, measured)
+## Development baseline (repo head, measured)
+
+> README do repo (estado atual do código). Não é README específico de cada versão publicada no npm.
+> Para ver o que mudou por versão: [CHANGELOG.md](https://github.com/nz12two/opencode-agent-memory/blob/main/CHANGELOG.md) e as [notas por versão em docs/releases/](https://github.com/nz12two/opencode-agent-memory/tree/main/docs/releases).
+> Versões publicadas no npm (audit 2026-12-30): 0.0.0-stage, 0.5.0, 0.5.1, 0.5.3, 0.6.0, 0.6.1, 0.7.0, 0.7.1, 0.7.5, 0.9.0, 0.9.5 (latest). Até a 0.9.0, todas saíram com README genérico idêntico e sem CHANGELOG no pacote. A 0.9.5 (patch da linha 0.9) passou a incluir o CHANGELOG e o aviso de update com garantia de preservação de dados; a reorganização completa de README + notas por versão entra na 1.0.0.
 
 - Runtime/build: Bun (`bun run typecheck`, `bun run build`), TypeScript `tsc --noEmit`.
-- Tests: `bun test` (160 pass / 0 fail, 9 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
+- Tests: `bun test` (169 pass / 0 fail, 12 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
 - Local-first: memory/journal stored as local markdown/JSON sidecars; no required external service.
 
 ## License
