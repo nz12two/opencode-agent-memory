@@ -43,3 +43,15 @@ Data: 2026-12-30. Sessão do Banzinho. Repo: `~/.config/opencode/vendor/opencode
 - `npm view @nz12two/opencode-agent-memory versions --json` / `dist-tags`
 - `bun test` (main: 169/0; tag 0.9.5: 163/0) · `bun run typecheck` · `npm pack --dry-run`
 - `git tag -l "v0.9*"` · `git log --oneline -3 release/0.9.5`
+
+---
+
+## Fechamento (2026-12-31 UTC)
+
+- **CHANGELOG consolidado**: `1.0.1`/`1.1.0`–`1.4.0` fundidas na `1.0.0`; `0.5.2`/`0.8.x`/`0.9.1` marcadas como não-publicadas; nota de numeração real no topo; ordem de `0.5.x` corrigida; caracteres corrompidos limpos.
+- **Fact-check**: `docs/releases/v0.7.0.md` e `v0.9.0.md` reescritas fiéis ao CHANGELOG da tag (as versões reais foram policy/history/conflict-candidate e `memory_promote`, não o que as notas inferidas diziam). Datas de todas as notas corrigidas para o `npm time` (UTC).
+- **Migração verificada**: o plugin auto-migra no startup (`plugin.ts`, `dryRun:false`), mas `migrate.ts` copia cada bloco para `~/.local/share/opencode/agent-memory/migration-backups/<ts>/<scope>__<file>.bak` antes da escrita atômica; falha é não-fatal. Texto de segurança do update-notice e CHANGELOG ajustados para essa verdade (CLI `scripts/migrate-memory-v1.ts` é dry-run e fica no repo; não embarca no tarball).
+- **Commits na `main`** (rebaseados sobre `origin/main` `501ca40`, pushados): `c49e09d` feat 1.0.0 (código), `2d5a8bd` docs (CHANGELOG/notas/README/audit), `59fd2e7` precisão da migração. Tag anotada **`v1.0.0`** em `59fd2e7` criada e pushada.
+- **Prova final**: `bun test` = 169 pass / 0 fail no HEAD; typecheck 0; `npm pack` 1.0.0 = 5 arquivos (LICENSE, README, CHANGELOG, package.json, dist/index.js), versão 1.0.0, trava de segurança presente no bundle.
+- **ÚNICO item pendente — publish npm da 1.0.0**: `npm publish` falhou com **EOTP** (2FA da conta `nz12two`); o pacote NÃO foi publicado (confirmado: `npm view @nz12two/opencode-agent-memory@1.0.0` → E404). Quem tem o OTP: rodar `npm publish` no diretório do repo (ou `npm publish --otp=<código>`), depois confirmar `npm view @nz12two/opencode-agent-memory dist-tags` (`latest: 1.0.0`).
+- O `release-queue.json` local compactado e não commitado foi descartado (backup em `%TEMP%\release-queue.local-backup.json`); a versão canônica do `origin/main` (com a 0.9.0 marcada publicada) foi preservada pelo rebase.
