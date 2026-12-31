@@ -1,5 +1,15 @@
 # Changelog
 
+> Nota da linha 0.9.x: as seções de versões que ainda não existem no npm (incluindo 0.5.2, 0.8.x, 0.9.1 e 1.0.0–1.4.0) são notas de desenvolvimento, não releases publicadas. A história publicada no npm vai de 0.0.0-stage a 0.9.0; a reconciliação completa do changelog sai na 1.0.0.
+
+## 0.9.5
+
+- **Fix do aviso de atualização (relato: "atualizar perde tudo")**: a mensagem de nova versão e a de pós-update agora carregam os fatos de segurança dos dados — atualizar só substitui o código do plugin; blocos (`~/.config/opencode/memory/`, `.opencode/memory/`), journal (`~/.config/opencode/journal/`) e config (`~/.config/opencode/agent-memory.json`) ficam fora do pacote e são preservados; archive/transição de estado são reversíveis. O agente é instruído a responder que NÃO perde dados e fica proibido de afirmar perda/limpeza sem base explícita no CHANGELOG da versão de destino.
+- **`CHANGELOG.md` passa a embarcar no pacote npm**: `files` era só `dist`; o runtime lê `../CHANGELOG.md` para o resumo pós-update e o arquivo não era publicado (aviso sem notas em installs npm). Agora embarca (`dist` + `CHANGELOG.md`).
+- **README**: seção Update com garantia explícita de que atualização não apaga memória.
+- Testes novos cobrindo o texto de segurança; suíte verde.
+- Patch cirúrgico sobre a `0.9.0` — não inclui o trabalho da linha `1.0.0` (schema v1, migração, policy).
+
 ## 1.4.0
 
 - **Dry-run de escrita**: memory_set, memory_replace e memory_promote aceitam dry_run:true (nao grava; mostra o que mudaria: chars antes/depois, over_limit, acao create/update/append).

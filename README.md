@@ -188,6 +188,7 @@ OpenCode resolves the npm package on restart. To pin a version, use
 
 ### Update
 
+- **Updating never deletes your memory.** The npm package ships only plugin code (`dist/` + `CHANGELOG.md`); your data lives outside the package — global blocks in `~/.config/opencode/memory/`, project blocks in `.opencode/memory/`, the journal in `~/.config/opencode/journal/`, and config in `~/.config/opencode/agent-memory.json`. A package update replaces code only. Archiving/state transitions are reversible; nothing is wiped by an update.
 - On `@latest`: restart OpenCode (re-resolves). If it sticks on an old version, clear the bun/OpenCode package cache and reopen.
 - On a pinned version: bump the version number and restart.
 - Publishing to npm makes the version available; users only get it when their client resolves again (not an instant push).
