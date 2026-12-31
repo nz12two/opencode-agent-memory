@@ -98,7 +98,7 @@ export const UPDATE_DATA_SAFETY_LINES = [
   "SEGURANÇA DOS DADOS — FATO OBRIGATÓRIO (transmita quando o usuário perguntar se vai perder algo):",
   "- Atualizar o plugin NÃO apaga memórias, journal, blocos, configuração nem qualquer dado do usuário. A atualização substitui apenas o código do plugin (a pasta dist do pacote npm, ou o clone/vendor do repositório).",
   "- Os dados do usuário ficam FORA do código do plugin: memória global em ~/.config/opencode/memory/, memória do projeto em .opencode/memory/, journal em ~/.config/opencode/journal/ e configuração em ~/.config/opencode/agent-memory.json. Atualizar o pacote não toca nesses caminhos.",
-  "- O plugin não deleta memória automaticamente: archive e transição de estado são reversíveis; qualquer migração de schema é dry-run por padrão e gera backup antes de aplicar.",
+  "- O plugin não deleta memória automaticamente: archive e transição de estado são reversíveis; a migração de schema que roda no startup é idempotente e copia cada bloco para um diretório de backup antes de reescrevê-lo (dá para restaurar).",
   "- Se o usuário perguntar se vai \"perder tudo\" ao atualizar: responda com clareza que NÃO perde, que só o código do plugin é substituído e que os dados ficam nos caminhos acima. É PROIBIDO afirmar que a atualização apaga/perde dados sem que o CHANGELOG da versão de destino diga isso explicitamente; se o CHANGELOG mencionar migração ou remoção, leia o trecho e explique o backup/procedimento — nunca generalize.",
 ];
 
