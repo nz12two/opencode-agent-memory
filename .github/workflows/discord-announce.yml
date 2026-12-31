@@ -1,0 +1,55 @@
+name: discord-announce
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release para anunciar (ex: v1.0.0)"
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Post release to Discord (NZ Studios)
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          ROLE_ID: "1588006580400562396"
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          NAME: ${{ github.event.release.name || '' }}
+          URL: ${{ github.event.release.html_url || '' }}
+          BODY: ${{ github.event.release.body || '' }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::missing DISCORD_RELEASE_WEBHOOK secret"
+            exit 1
+          fi
+          TAG="${TAG:-${GITHUB_REF_NAME:-release}}"
+          URL="${URL:-https://github.com/${REPO}/releases}"
+          jq -n \
+            --arg role "$ROLE_ID" \
+            --arg tag "$TAG" \
+            --arg name "$NAME" \
+            --arg url "$URL" \
+            --arg body "$BODY" \
+            '{
+              content: ("<@&" + $role + "> 🚀 " + $tag + " saiu no ar no NZ Studios!"),
+              allowed_mentions: { roles: [$role] },
+              embeds: [{
+                title: ($tag + (if ($name | length) > 0 and $name != $tag then " — " + $name else "" end)),
+                url: $url,
+                description: (if ($body | length) > 0 then $body[0:3500] else "Nova release publicada." end),
+                color: 6514417,
+                footer: { text: "nz12two/opencode-agent-memory · GitHub Releases" }
+              }]
+            }' > payload.json
+          curl -fsS -H "Content-Type: application/json" -d @payload.json "$WEBHOOK"
+          echo "anuncio enviado para $TAG"
