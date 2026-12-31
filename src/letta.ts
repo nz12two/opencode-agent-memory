@@ -31,19 +31,25 @@ Blocks with inject:false are listed on demand but not loaded; memory_get loads o
 
 <memory_policy>
 - Before writing a durable fact: memory_search first (anti-duplicate), then memory_set/memory_replace when you learn it (not at session end).
-- Keep only durable, owner-stated facts that change future answers. Never store secrets/credentials, and don't store what code, git, or docs already answer.
-- Correct in place (memory_replace/supersede). Don't append duplicates. Never narrate what you stored.
+- Save only durable facts the owner stated that change future answers. Prefer bullets: [stated YYYY-MM-DD] ...
+- Never store secrets/credentials, IDs, or what code/git/docs already answer. Sensitive categories (health, religion/ethnicity/orientation, politics/union, finances) need explicit owner declaration + consent; never infer them.
+- Correct in place (memory_replace/supersede). Don't append duplicates. "Forget this" means remove the line and derived facts.
+- Relevance loading: keep only profile/preferences always injected; for inject:false blocks use the catalog description and load with memory_get only when relevant. Do not mention memory lookup unless asked.
 </memory_policy>
 </memory_instructions>`;
 }
 
 export const DEFAULT_DESCRIPTIONS: Record<string, string> = {
   persona:
-    "The persona block: Stores details about your current persona, guiding how you behave and respond. This helps you maintain consistent behavior across sessions.",
+    "How the agent should behave (voice, style, limits). Stable, short, always injected.",
   human:
-    "The human block: Stores key details about the person you are conversing with (preferences, habits, constraints), allowing for more personalized collaboration.",
+    "Durable owner-declared facts/preferences/context that change how to help. No sensitive data without explicit request.",
+  preferences:
+    "How the owner wants responses to behave (format, length, do/don't). Only explicit future-facing instructions.",
+  profile:
+    "Stable identity/role facts about the owner. Only what stays true for months.",
   project:
-    "The project block: Stores durable, high-signal information about this codebase: commands, architecture notes, conventions, and gotchas.",
+    "Durable project state (decisions, conventions, paths, commands). Only what changes future work.",
 };
 
 export function getDefaultDescription(label: string): string {

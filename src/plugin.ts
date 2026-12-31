@@ -17,7 +17,8 @@ import {
 } from "./journal";
 import { createLogger } from "./observability";
 import { createMemoryStore, resolveProjectRoot } from "./memory";
-import { renderMemoryBlocks } from "./prompt";
+import { buildMigrationReviewState, markMigrationReviewDone, migrateMemoryStore, readMigrationReviewState, writeMigrationReviewState } from "./migrate";
+import { renderMemoryBlocks, renderMigrationReview } from "./prompt";
 import { redactSecrets } from "./redact";
 import { createSnapshotStore } from "./snapshot";
 import {
@@ -29,6 +30,7 @@ import {
   MemoryDoctor,
   MemoryGet,
   MemoryList,
+  MemoryMigrationReview,
   MemoryOversized,
   MemoryReplace,
   MemorySearch,
@@ -78,6 +80,8 @@ function readPluginName(): string {
 }
 
 function resolveGlobalStatePath(): string {
+  const override = process.env.OPENCODE_AGENT_MEMORY_STATE_DIR?.trim();
+  if (override) return join(override, "update-notice.json");
   const home = process.env.USERPROFILE || process.env.HOME || "";
   return join(home, ".config", "opencode", "agent-memory", "update-notice.json");
 }
@@ -169,6 +173,42 @@ const MemoryPlugin = Plugin.define({
     const memoryEnabled = config.memory?.enabled !== false;
     const disableGlobal = config.memory?.disable_global === true;
 
+    // AUTO-MIGRATE v1 (0.9.0 -> 1.0.0): normaliza schema dos blocos existentes.
+    // Idempotente, backup só quando há mudança, silencioso no no-op.
+    // "Protocolo Ascedente" (review pós-migração one-shot): injeta confirmação do
+    // usuário 1x quando houver migração aplicada; marca concluído e nunca repete.
+    // Seguro remover este bloco inteiro após a adoção da 1.x.
+    let migrationReviewStateDir: string | null = null;
+    let migrationReview = null as Awaited<ReturnType<typeof readMigrationReviewState>>;
+    if (memoryEnabled) {
+      migrationReviewStateDir = path.dirname(resolveGlobalStatePath());
+      try {
+        const report = await migrateMemoryStore({
+          globalDir: disableGlobal ? null : undefined,
+          projectDir: directory,
+          dryRun: false,
+        });
+        if (report.changed > 0 || report.errors > 0) {
+          console.warn(
+            `[opencode-agent-memory] auto-migrate v1: scanned=${report.scanned} changed=${report.changed} errors=${report.errors}` +
+              (report.backupDir ? ` backup=${report.backupDir}` : ""),
+          );
+        }
+        const existingReview = await readMigrationReviewState(migrationReviewStateDir);
+        if (existingReview?.status === "done") {
+          migrationReview = existingReview;
+        } else if (existingReview?.status === "pending") {
+          migrationReview = existingReview;
+        } else if (report.changed > 0) {
+          migrationReview = await buildMigrationReviewState(report);
+          await writeMigrationReviewState(migrationReviewStateDir, migrationReview);
+          console.warn(`[opencode-agent-memory] protocolo ascedente: pending review for ${migrationReview.blocks.length} migrated block(s)`);
+        }
+      } catch (error) {
+        console.warn("[opencode-agent-memory] auto-migrate v1 failed (non-fatal)", error);
+      }
+    }
+
     // Invalid blocks are reported once per file per process: listBlocks runs
     // on every context injection, and a warning per call would spam the log.
     const warnedInvalidBlocks = new Set<string>();
@@ -247,6 +287,8 @@ const MemoryPlugin = Plugin.define({
                 : { loaded: false, dirty: false, entries: 0, cacheFile: "(journal disabled)", cacheFileExists: false },
             journalStats: async () => (journalStore ? journalStore.stats() : { entries: 0, sidecars: 0 }),
           }),
+          // AUTO-MIGRATE v1 / Protocolo Ascedente. Remover após adoção da 1.x.
+          MemoryMigrationReview(() => migrationReviewStateDir),
         ]
       : [];
     let journalSystemNote = "";
@@ -443,10 +485,21 @@ const MemoryPlugin = Plugin.define({
           const injectable = all.filter((b) => b.inject !== false);
           return renderMemoryBlocks(injectable, { disableGlobal, onDemand: all.filter((b) => b.inject === false) });
         });
-        if (xml) {
+        // AUTO-MIGRATE v1 / Protocolo Ascedente (one-shot). Remover após adoção da 1.x.
+        let reviewXml: string | null = null;
+        if (migrationReviewStateDir) {
+          try {
+            const review = await readMigrationReviewState(migrationReviewStateDir);
+            reviewXml = review ? renderMigrationReview(review) : null;
+          } catch {
+            // ignore
+          }
+        }
+        const finalXml = [xml, reviewXml].filter(Boolean).join("\n\n");
+        if (finalXml) {
           // OpenCode v2 joins these parts into one provider system message.
           const insertAt = event.system.length > 0 ? 1 : 0;
-          event.system.splice(insertAt, 0, { type: "text", text: xml });
+          event.system.splice(insertAt, 0, { type: "text", text: finalXml });
         }
       }
 

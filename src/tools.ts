@@ -13,11 +13,13 @@ import type {
   MemoryStore,
   MemoryWriteResult,
 } from "./memory";
+import { markMigrationReviewDone, readMigrationReviewState } from "./migrate";
 
 export type MemoryPolicy = {
   mode: "off" | "warn" | "block";
   requireSource?: boolean;
   denyPatterns?: string[];
+  consentGate?: boolean; // quando true, categorias sensíveis exigem consent explícito
 };
 
 export type MemoryToolOptions = {
@@ -28,8 +30,49 @@ export type MemoryToolOptions = {
   policy?: MemoryPolicy;
 };
 
-function checkMemoryPolicy(policy: MemoryPolicy | undefined, value: string, source: string | undefined): { ok: boolean; warnings: string[]; blocked?: string } {
-  if (!policy || policy.mode === "off") return { ok: true, warnings: [] };
+const HARD_BLOCK_PATTERNS: Array<{ label: string; re: RegExp }> = [
+  { label: "secret/token", re: /\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._\-]{20,})\b/ },
+  { label: "private-key", re: /-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { label: "password/secret assignment", re: /\b(password|passwd|senha|secret|api[_-]?key|token)\s*[:=]\s*\S{4,}/i },
+  { label: "credit-card-like", re: /\b(?:\d[ -]*?){13,19}\b/ },
+  { label: "cpf", re: /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/ },
+  { label: "rg/cnh/passport-generic", re: /\b(RG|CNH|passaporte|passport)\s*[:#]?\s*[A-Z0-9-]{4,}\b/i },
+  { label: "bank-account", re: /\b(ag[eê]ncia|conta\s*(corrente|poupan[cç]a)?|iban)\s*[:#]?\s*[0-9\-\.]{4,}\b/i },
+];
+
+const SENSITIVE_PATTERNS: Array<{ label: string; re: RegExp }> = [
+  { label: "saúde", re: /\b(diagn[oó]stico|transtorno|depress[aã]o|ansiedade|autismo|tdah|c[aâ]ncer|hiv|aids|diabete|rem[eé]dio controlado|laudo m[eé]dico|exame\s+m[eé]dico)\b/i },
+  { label: "religião/etnia/orientação", re: /\b(religi[aã]o|mu[cç]ulmano|crist[aã]o|judeu|ateu|umbanda|candombl[eé]|etnia|ra[cç]a|orienta[cç][aã]o sexual|gay|l[eé]sbica|bissexual|transg[eê]nero|identidade de g[eê]nero|defici[eê]ncia)\b/i },
+  { label: "política/filiação", re: /\b(filia[cç][aã]o sindical|sindicato|partido pol[ií]tico|voto em|militante)\b/i },
+  { label: "financeiro pessoal", re: /\b(sal[aá]rio|renda mensal|d[ií]vida|saldo banc[aá]rio|fatura do cart[aã]o)\b/i },
+];
+
+export type PolicyCheck = { ok: boolean; warnings: string[]; blocked?: string; needsConsent?: string };
+
+function checkSensitiveContent(value: string, consent?: string): PolicyCheck {
+  const warnings: string[] = [];
+  for (const p of HARD_BLOCK_PATTERNS) {
+    if (p.re.test(value)) {
+      return { ok: false, warnings, blocked: `policy: conteúdo bloqueado (${p.label}). Dado sensível/segredo não deve ser salvo em memória.` };
+    }
+  }
+  for (const p of SENSITIVE_PATTERNS) {
+    if (p.re.test(value)) {
+      if (consent === "explicit") {
+        warnings.push(`policy: conteúdo sensível (${p.label}) salvo com consent=explicit`);
+      } else {
+        return { ok: false, warnings, blocked: `policy: conteúdo sensível (${p.label}) exige declaração explícita do NZ + consent='explicit'.`, needsConsent: p.label };
+      }
+    }
+  }
+  return { ok: true, warnings };
+}
+
+function checkMemoryPolicy(policy: MemoryPolicy | undefined, value: string, source: string | undefined, consent?: string): PolicyCheck {
+  if (!policy || policy.mode === "off") {
+    // Mesmo com policy off, hard-block e consent gate continuam ativos (segurança).
+    return checkSensitiveContent(value, consent);
+  }
   const warnings: string[] = [];
   if (policy.requireSource && !(source ?? "").trim()) {
     const msg = "policy: source is required";
@@ -45,12 +88,15 @@ function checkMemoryPolicy(policy: MemoryPolicy | undefined, value: string, sour
       warnings.push(msg);
     }
   }
+  const sensitive = checkSensitiveContent(value, consent);
+  warnings.push(...sensitive.warnings);
+  if (!sensitive.ok) return { ...sensitive, warnings };
   return { ok: true, warnings };
 }
 
 const labelSchema = {
   type: "string",
-  pattern: "^[a-zA-Z0-9][a-zA-Z0-9-_]{1,60}$",
+  pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{1,60}$",
   minLength: 2,
   maxLength: 61,
 } as const;
@@ -144,6 +190,11 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         source: { type: "string", description: "Provenance/source (e.g. user, agent, import, consolidation)." },
         confidence: { type: "number", minimum: 0, maximum: 1, description: "Confidence 0..1 (optional)." },
         dry_run: { type: "boolean", description: "Se true, nao grava; retorna o que mudaria." },
+        type: { type: "string", enum: ["profile","preferences","project","area","topic","person","custom"], description: "Tipo de memória (schema v1)." },
+        sensitivity: { type: "string", enum: ["normal","sensitive","restricted"], description: "Sensibilidade do conteúdo." },
+        consent: { type: "string", enum: ["explicit","none"], description: "Consentimento explícito do NZ para conteúdo sensível." },
+        statedOnly: { type: "boolean", description: "True quando o conteúdo foi declarado pelo NZ (não inferido)." },
+        tags: { type: "array", items: { type: "string" }, description: "Tags livres." },
       },
       required: ["label", "value"],
       additionalProperties: false,
@@ -160,21 +211,31 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         source?: string;
         confidence?: number;
         dry_run?: boolean;
+        type?: "profile" | "preferences" | "project" | "area" | "topic" | "person" | "custom";
+        sensitivity?: "normal" | "sensitive" | "restricted";
+        consent?: "explicit" | "none";
+        statedOnly?: boolean;
+        tags?: string[];
       };
       // Default to "project" for mutations (safer default)
       const scope = (args.scope ?? "project") as MemoryScope;
-      const policy = checkMemoryPolicy(opts?.policy, args.value, args.source);
+      const existing = await store.getBlock(scope, args.label).catch(() => null);
+      const effectiveInject = args.inject ?? existing?.inject ?? true;
+      const effectiveDescription = (args.description ?? existing?.description ?? "").trim();
+      if (effectiveInject === false && !effectiveDescription) {
+        return { content: "BLOCKED: bloco com inject:false precisa de description (1 frase) para servir de índice no catálogo." };
+      }
+      const policy = checkMemoryPolicy(opts?.policy, args.value, args.source, args.consent);
       if (!policy.ok) return { content: `BLOCKED: ${policy.blocked}` };
       const policyWarn = policy.warnings.length ? `\npolicy_warnings: ${policy.warnings.join("; ")}` : "";
       if (args.dry_run) {
-        let existing: MemoryBlock | undefined;
-        try { existing = await store.getBlock(scope, args.label); } catch { existing = undefined; }
         const limit = args.limit ?? existing?.limit ?? 2000;
         const over = args.value.length > limit;
         return {
           content: [
             `DRY-RUN (no write): ${existing ? "update" : "create"} ${scope}:${args.label}`,
             `chars=${args.value.length}/${limit} over_limit=${over}`,
+            `inject=${effectiveInject} description=${effectiveDescription ? "ok" : "MISSING"}`,
             existing ? `previous_chars=${existing.value.length}` : "previous_chars=0 (new block)",
             args.ifMtime !== undefined ? `ifMtime=${args.ifMtime}` : "ifMtime=(none)",
             ...(policy.warnings.length ? [`policy_warnings: ${policy.warnings.join("; ")}`] : []),
@@ -188,7 +249,12 @@ export function MemorySet(store: MemoryStore, opts?: MemoryToolOptions): ToolInf
         ifMtime: args.ifMtime,
         source: args.source,
         confidence: args.confidence,
-      });
+        type: args.type,
+        sensitivity: args.sensitivity,
+        consent: args.consent,
+        statedOnly: args.statedOnly,
+        tags: args.tags,
+      } as any);
       const out = formatWriteResult("Updated", result);
       if (policyWarn) return { content: out.content + policyWarn };
       return out;
@@ -1374,6 +1440,38 @@ export function JournalSearch(store: JournalStore): ToolInfo {
       });
 
       return { content: `${header}${metricsLine}${tagsLine}\n\n${lines.join("\n\n")}` };
+    },
+  };
+}
+
+// AUTO-MIGRATE v1 / Protocolo Ascedente (one-shot). Remover após adoção da 1.x.
+export function MemoryMigrationReview(getStateDir: () => string | null): ToolInfo {
+  return {
+    name: "memory_migration_review",
+    description:
+      "Protocolo Ascedente: one-shot post-migration memory review. " +
+      "Use action='status' to see pending review state, or action='complete' after the user has confirmed/corrected/deleted the migrated memories.",
+    input: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["status", "complete"] },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    async execute(input) {
+      const args = input as { action: "status" | "complete" };
+      const stateDir = getStateDir();
+      if (!stateDir) return { content: "Migration review unavailable (no state dir)." };
+      if (args.action === "complete") {
+        const next = await markMigrationReviewDone(stateDir);
+        return { content: `Protocolo Ascedente concluído. Review marcado como done (${next.completedAt ?? "now"}). Não repetir este review.` };
+      }
+      const state = await readMigrationReviewState(stateDir);
+      if (!state) return { content: "No migration review state found." };
+      if (state.status === "done") return { content: `Protocolo Ascedente já concluído em ${state.completedAt ?? "unknown"}.` };
+      const lines = state.blocks.map((b, i) => `${i + 1}. [${b.scope}/${b.type}] ${b.label} — ${b.description || "(no description)"} | preview: ${b.preview}`);
+      return { content: `Protocolo Ascedente pending (${state.blocks.length} block(s), created ${state.createdAt}):\n${lines.join("\n")}` };
     },
   };
 }

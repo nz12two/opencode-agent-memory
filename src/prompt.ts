@@ -80,10 +80,12 @@ ${numberedValue}
 
   if (onDemand.length > 0) {
     parts.push("<on_demand_memory_blocks>");
-    parts.push("These blocks are NOT loaded (inject:false). Load with memory_get(label, scope) when relevant.");
+    parts.push("These blocks are NOT loaded (inject:false). Load with memory_get(label, scope) only when relevant to the current request.");
     for (const block of onDemand) {
       const desc = block.description.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-      parts.push(`- ${block.scope}:${block.label} (${block.value.length}/${block.limit} chars) — ${desc}`);
+      const type = block.type ? ` type=${block.type}` : "";
+      const tags = block.tags && block.tags.length ? ` tags=${block.tags.join(",")}` : "";
+      parts.push(`- ${block.scope}:${block.label}${type} (${block.value.length}/${block.limit} chars, updated=${block.lastModified.toISOString().slice(0, 10)}) - ${desc}${tags}`);
     }
     parts.push("</on_demand_memory_blocks>");
     parts.push("");
@@ -94,4 +96,39 @@ ${numberedValue}
   parts.push(renderMemoryMetadata());
 
   return parts.join("\n");
+}
+
+// AUTO-MIGRATE v1 / Protocolo Ascedente (one-shot). Remover após adoção da 1.x.
+export function renderMigrationReview(state: {
+  status: "pending" | "done";
+  blocks: Array<{
+    scope: string;
+    label: string;
+    type: string;
+    description: string;
+    inject: boolean;
+    sensitive: boolean;
+    preview: string;
+  }>;
+}): string | null {
+  if (state.status !== "pending" || state.blocks.length === 0) return null;
+  const lines = state.blocks.map((b, i) => {
+    const desc = b.description ? ` — ${b.description}` : "";
+    return `${i + 1}. [${b.scope}/${b.type}] ${b.label}${desc}\n   preview: ${b.preview}`;
+  });
+  return `<migration_review_v1 name="Protocolo Ascedente">
+STATUS: pending (one-shot, post-migration)
+The memory store was migrated to schema v1. Before relying on these memories, do a one-time confirmation with the user.
+
+Instructions (do this once, then stop):
+1. Show the migrated blocks below in a short checklist.
+2. Ask the user to confirm each one: keep / correct / delete. Ask in plain language, one message.
+3. For items marked sensitive, do NOT reveal the hidden value; ask only "keep or delete?".
+4. Apply the user's decisions with memory_replace/memory_set (correction) or by deleting the block (memory_set empty + archive flow is not required; use the appropriate tool).
+5. When the user confirms the review is finished, call memory_migration_review with action "complete".
+6. After completion, do not mention this review again.
+
+Migrated blocks:
+${lines.join("\n")}
+</migration_review_v1>`;
 }

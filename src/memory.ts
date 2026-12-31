@@ -10,6 +10,9 @@ import { getDefaultDescription } from "./letta";
 
 export type MemoryScope = "global" | "project";
 export type MemoryBlockState = "active" | "archived" | "superseded";
+export type MemoryBlockType = "profile" | "preferences" | "project" | "area" | "topic" | "person" | "custom";
+export type MemorySensitivity = "normal" | "sensitive" | "restricted";
+export type MemoryConsent = "explicit" | "none";
 
 export type MemoryBlock = {
   scope: MemoryScope;
@@ -35,6 +38,13 @@ export type MemoryBlock = {
   supersededBy?: string;
   stateReason?: string;
   links?: string[];
+  // 1.0.0 schema v1 (backward-compatible: inferred when absent)
+  schemaVersion?: number;
+  type?: MemoryBlockType;
+  sensitivity?: MemorySensitivity;
+  consent?: MemoryConsent;
+  statedOnly?: boolean;
+  tags?: string[];
 };
 
 
@@ -51,6 +61,9 @@ function assertSafeMemoryText(value: string, label: string): void {
 }
 
 const MemoryBlockStateSchema = z.enum(["active", "archived", "superseded"]);
+const MemoryBlockTypeSchema = z.enum(["profile", "preferences", "project", "area", "topic", "person", "custom"]);
+const MemorySensitivitySchema = z.enum(["normal", "sensitive", "restricted"]);
+const MemoryConsentSchema = z.enum(["explicit", "none"]);
 
 const FrontmatterSchema = z.looseObject({
   label: z.string().min(1).optional(),
@@ -69,6 +82,13 @@ const FrontmatterSchema = z.looseObject({
   superseded_by: z.string().optional(),
   state_reason: z.string().optional(),
   links: z.array(z.string()).optional(),
+  // 1.0.0 schema v1
+  schema_version: z.number().int().positive().optional(),
+  type: MemoryBlockTypeSchema.optional(),
+  sensitivity: MemorySensitivitySchema.optional(),
+  consent: MemoryConsentSchema.optional(),
+  stated_only: z.boolean().optional(),
+  tags: z.array(z.string()).optional(),
 });
 
 type ParsedFrontmatter = z.infer<typeof FrontmatterSchema>;
@@ -89,6 +109,23 @@ function parseFrontmatter(frontmatterText: string | undefined): ParsedFrontmatte
 
 const DEFAULT_LIMIT = 5000;
 
+function inferMemoryType(label: string, scope: MemoryScope): MemoryBlockType {
+  const l = label.toLowerCase();
+  if (l === "persona" || l === "profile" || l === "human") return "profile";
+  if (l === "preferences" || l === "preference") return "preferences";
+  if (l === "project") return "project";
+  if (l.startsWith("area.") || l.startsWith("area-") || l.startsWith("proj-")) return "area";
+  if (l.startsWith("topic.") || l.startsWith("topic-")) return "topic";
+  if (l.startsWith("person.") || l.startsWith("person-") || l.startsWith("people.")) return "person";
+  return scope === "project" ? "project" : "custom";
+}
+
+function normalizeTags(tags: unknown): string[] | undefined {
+  if (!Array.isArray(tags)) return undefined;
+  const out = tags.map((t) => String(t).trim()).filter(Boolean);
+  return out.length > 0 ? Array.from(new Set(out)) : undefined;
+}
+
 async function readBlockFile(
   scope: MemoryScope,
   filePath: string,
@@ -102,7 +139,8 @@ async function readBlockFile(
   const knownKeys = new Set([
     "label", "description", "limit", "read_only", "inject",
     "state", "created", "updated_at", "source", "confidence",
-    "use_count", "last_used", "superseded_by", "state_reason",
+    "use_count", "last_used", "superseded_by", "state_reason", "links",
+    "schema_version", "type", "sensitivity", "consent", "stated_only", "tags",
   ]);
   const extraFrontmatter: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(fm)) {
@@ -138,6 +176,12 @@ async function readBlockFile(
     lastUsedAt: fm.last_used,
     supersededBy: fm.superseded_by,
     stateReason: fm.state_reason,
+    schemaVersion: fm.schema_version ?? 1,
+    type: fm.type ?? inferMemoryType(label, scope),
+    sensitivity: fm.sensitivity ?? "normal",
+    consent: fm.consent ?? "none",
+    statedOnly: fm.stated_only ?? false,
+    tags: normalizeTags(fm.tags),
   };
 }
 
@@ -154,6 +198,12 @@ async function writeBlockFile(
     lastUsedAt?: string;
     supersededBy?: string;
     stateReason?: string;
+    schemaVersion?: number;
+    type?: MemoryBlockType;
+    sensitivity?: MemorySensitivity;
+    consent?: MemoryConsent;
+    statedOnly?: boolean;
+    tags?: string[];
   },
 ): Promise<void> {
   const frontmatter: Record<string, unknown> = {
@@ -177,6 +227,16 @@ async function writeBlockFile(
   if (block.lastUsedAt) frontmatter.last_used = block.lastUsedAt;
   if (block.supersededBy) frontmatter.superseded_by = block.supersededBy;
   if (block.stateReason) frontmatter.state_reason = block.stateReason;
+  // 1.0.0 schema v1 (persist when meaningful; keeps old blocks readable)
+  const schemaVersion = block.schemaVersion ?? 1;
+  if (schemaVersion !== 1 || block.type || block.sensitivity || block.consent || block.statedOnly || (block.tags && block.tags.length > 0)) {
+    frontmatter.schema_version = schemaVersion;
+  }
+  if (block.type) frontmatter.type = block.type;
+  if (block.sensitivity && block.sensitivity !== "normal") frontmatter.sensitivity = block.sensitivity;
+  if (block.consent && block.consent !== "none") frontmatter.consent = block.consent;
+  if (block.statedOnly) frontmatter.stated_only = true;
+  if (block.tags && block.tags.length > 0) frontmatter.tags = Array.from(new Set(block.tags.map((t) => t.trim()).filter(Boolean)));
   const content = buildFrontmatterDocument(frontmatter, block.value);
 
   await atomicWriteFile(filePath, content);
@@ -184,9 +244,9 @@ async function writeBlockFile(
 
 function validateLabel(label: string): string {
   const trimmed = label.trim();
-  if (!/^[a-z0-9][a-z0-9-_]{1,60}$/i.test(trimmed)) {
+  if (!/^[a-z0-9][a-z0-9._-]{1,60}$/i.test(trimmed) || trimmed.includes("..") || trimmed.endsWith(".")) {
     throw new Error(
-      `Invalid label "${label}". Use letters/numbers/dash/underscore (2-61 chars).`,
+      `Invalid label "${label}". Use letters/numbers/dot/dash/underscore (2-61 chars), sem '..'.`,
     );
   }
   return trimmed;
@@ -335,6 +395,11 @@ export type MemoryStore = {
       state?: MemoryBlockState;
       supersededBy?: string;
       stateReason?: string;
+      type?: MemoryBlockType;
+      sensitivity?: MemorySensitivity;
+      consent?: MemoryConsent;
+      statedOnly?: boolean;
+      tags?: string[];
     },
   ): Promise<MemoryWriteResult>;
   replaceInBlock(
@@ -362,10 +427,44 @@ export type MemoryStore = {
   ): Promise<{ scope: MemoryScope; label: string; state: MemoryBlockState; archivedPath?: string }>;
 };
 
-const SEED_BLOCKS: Array<{ scope: MemoryScope; label: string }> = [
-  { scope: "global", label: "persona" },
-  { scope: "global", label: "human" },
-  { scope: "project", label: "project" },
+type SeedBlock = {
+  scope: MemoryScope;
+  label: string;
+  description: string;
+  limit: number;
+  inject: boolean;
+  type: MemoryBlockType;
+  statedOnly: boolean;
+};
+
+const SEED_BLOCKS: SeedBlock[] = [
+  {
+    scope: "global",
+    label: "persona",
+    description: "Como o agente deve se comportar (voz, estilo, limites). Sempre injetado; mantenha curto.",
+    limit: 5000,
+    inject: true,
+    type: "profile",
+    statedOnly: true,
+  },
+  {
+    scope: "global",
+    label: "human",
+    description: "Fatos duráveis sobre o dono (preferências, contexto). Só o que foi declarado; não sensível sem pedido explícito.",
+    limit: 2000,
+    inject: true,
+    type: "profile",
+    statedOnly: true,
+  },
+  {
+    scope: "project",
+    label: "project",
+    description: "Estado durável do projeto atual (decisões, convenções, caminhos). Só o que muda decisões futuras.",
+    limit: 2000,
+    inject: true,
+    type: "project",
+    statedOnly: true,
+  },
 ];
 
 function scopeDir(projectDirectory: string, scope: MemoryScope): string {
@@ -482,11 +581,17 @@ export function createMemoryStore(
 
         await writeBlockFile(filePath, {
           label: seed.label,
-          description: "",
-          limit: 5000,
+          description: seed.description,
+          limit: seed.limit,
           readOnly: false,
-          inject: true,
+          inject: seed.inject,
           value: "",
+          schemaVersion: 1,
+          type: seed.type,
+          sensitivity: "normal",
+          consent: "none",
+          statedOnly: seed.statedOnly,
+          tags: [],
         });
       }
     },
@@ -751,6 +856,12 @@ export function createMemoryStore(
           lastUsedAt: next.lastUsedAt,
           supersededBy: b.supersededBy,
           stateReason: b.stateReason,
+          schemaVersion: 1,
+          type: b.type ?? inferMemoryType(b.label, b.scope),
+          sensitivity: b.sensitivity ?? "normal",
+          consent: b.consent ?? "none",
+          statedOnly: b.statedOnly ?? false,
+          tags: b.tags,
         });
         return next;
       } catch {
@@ -791,6 +902,12 @@ export function createMemoryStore(
         lastUsedAt: block.lastUsedAt,
         supersededBy: nextState === "superseded" ? block.supersededBy : undefined,
         stateReason: `rollback to ${target.ts}`,
+        schemaVersion: 1,
+        type: block.type ?? inferMemoryType(block.label, scope),
+        sensitivity: block.sensitivity ?? "normal",
+        consent: block.consent ?? "none",
+        statedOnly: block.statedOnly ?? false,
+        tags: block.tags,
       });
       await appendHistory(dir, {
         ts: nowIso,
@@ -868,6 +985,12 @@ export function createMemoryStore(
           lastUsedAt: existing?.lastUsedAt,
           supersededBy: opts?.supersededBy ?? existing?.supersededBy,
           stateReason: opts?.stateReason ?? existing?.stateReason,
+          schemaVersion: 1,
+          type: (opts as any)?.type ?? existing?.type ?? inferMemoryType(safeLabel, scope),
+          sensitivity: (opts as any)?.sensitivity ?? existing?.sensitivity ?? "normal",
+          consent: (opts as any)?.consent ?? existing?.consent ?? "none",
+          statedOnly: (opts as any)?.statedOnly ?? existing?.statedOnly ?? false,
+          tags: (opts as any)?.tags ?? existing?.tags,
         });
         await appendHistory(scopeDir(projectDirectory, scope), {
           ts: nowIso, scope, label: safeLabel, op: "set",
@@ -953,6 +1076,12 @@ export function createMemoryStore(
           lastUsedAt: block.lastUsedAt,
           supersededBy: block.supersededBy,
           stateReason: block.stateReason,
+          schemaVersion: 1,
+          type: (opts as any)?.type ?? block.type ?? inferMemoryType(block.label, scope),
+          sensitivity: (opts as any)?.sensitivity ?? block.sensitivity ?? "normal",
+          consent: (opts as any)?.consent ?? block.consent ?? "none",
+          statedOnly: (opts as any)?.statedOnly ?? block.statedOnly ?? false,
+          tags: (opts as any)?.tags ?? block.tags,
         });
 
         const dir = scopeDir(projectDirectory, scope);
@@ -1016,6 +1145,12 @@ export function createMemoryStore(
           lastUsedAt: block.lastUsedAt,
           supersededBy: block.supersededBy,
           stateReason: block.stateReason ?? "archived",
+          schemaVersion: 1,
+          type: block.type ?? inferMemoryType(block.label, scope),
+          sensitivity: block.sensitivity ?? "normal",
+          consent: block.consent ?? "none",
+          statedOnly: block.statedOnly ?? false,
+          tags: block.tags,
         });
         const archivedPath = path.join(archiveDir, `${block.label}-${stamp}.md`);
         await fs.rename(block.filePath, archivedPath);
@@ -1104,6 +1239,12 @@ export function createMemoryStore(
             lastUsedAt: block.lastUsedAt,
             supersededBy: opts?.supersededBy ?? block.supersededBy,
             stateReason: opts?.reason ?? "archived",
+            schemaVersion: 1,
+            type: block.type ?? inferMemoryType(block.label, scope),
+            sensitivity: block.sensitivity ?? "normal",
+            consent: block.consent ?? "none",
+            statedOnly: block.statedOnly ?? false,
+            tags: block.tags,
           });
           if (path.resolve(sourcePath) !== path.resolve(targetPath)) {
             await fs.rename(sourcePath, targetPath);
@@ -1144,6 +1285,12 @@ export function createMemoryStore(
           lastUsedAt: block.lastUsedAt,
           supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined),
           stateReason: opts?.reason ?? (state === "superseded" ? "superseded" : undefined),
+          schemaVersion: 1,
+          type: block.type ?? inferMemoryType(block.label, scope),
+          sensitivity: block.sensitivity ?? "normal",
+          consent: block.consent ?? "none",
+          statedOnly: block.statedOnly ?? false,
+          tags: block.tags,
         });
 
         await appendHistory(dir, { ts: nowIso, scope, label: block.label, op: "transition", fromState: block.state, toState: state, source: opts?.source ?? block.source, reason: opts?.reason, supersededBy: opts?.supersededBy ?? (state === "superseded" ? block.supersededBy : undefined), beforeChars: block.value.length, afterChars: block.value.length, beforeHash: hashValue(block.value), afterHash: hashValue(block.value), beforeValue: block.value, afterValue: block.value });

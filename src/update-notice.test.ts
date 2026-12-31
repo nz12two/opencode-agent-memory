@@ -200,12 +200,33 @@ describe("shouldCheckForUpdate", () => {
 });
 
 describe("buildAvailableUpdateMessage", () => {
-  test("is neutral and asks user", () => {
+  test("is clear and asks user before updating", () => {
     const msg = buildAvailableUpdateMessage({ currentVersion: "1.0.1", latestVersion: "1.0.2", packageName: "@nz12two/opencode-agent-memory" });
     expect(msg).toContain("1.0.1 → 1.0.2");
-    expect(msg).toContain("Avise o usuário UMA VEZ");
+    expect(msg).toContain("AÇÃO OBRIGATÓRIA");
+    expect(msg).toContain("pergunte se ele quer atualizar agora");
     expect(msg).toContain("Não atualize sozinho");
     expect(msg).not.toContain("NZ");
+  });
+
+  test("carrega garantia de dados e proíbe inventar perda ao atualizar", () => {
+    const msg = buildAvailableUpdateMessage({ currentVersion: "0.7.5", latestVersion: "0.9.0", packageName: "@nz12two/opencode-agent-memory" });
+    // Fatos de segurança: dados ficam fora do pacote.
+    expect(msg).toContain("NÃO apaga");
+    expect(msg).toContain("~/.config/opencode/memory/");
+    expect(msg).toContain("~/.config/opencode/journal/");
+    expect(msg).toContain("agent-memory.json");
+    // Trava contra o relato real: agente disse que atualizar "perde tudo".
+    expect(msg).toContain("perder tudo");
+    expect(msg).toMatch(/PROIBIDO afirmar que a atualiza[cç][aã]o apaga\/perde dados/);
+    // Caminho de saída honesta: changelog de destino manda.
+    expect(msg).toContain("CHANGELOG da versão de destino");
+  });
+
+  test("mensagem pós-update também não deixa afirmar perda sem base", () => {
+    const msg = buildUpdateNoticeMessage({ fromVersion: "0.9.0", toVersion: "1.0.0", changelog: "## 1.0.0\n- Migração de schema com backup." });
+    expect(msg).toContain("são preservados");
+    expect(msg).toMatch(/n[aã]o afirme perda de dados sem base/);
   });
 });
 

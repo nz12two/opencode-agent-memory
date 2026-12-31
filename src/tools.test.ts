@@ -137,7 +137,7 @@ describe("memory tools", () => {
       properties: { label: { pattern: string; minLength: number; maxLength: number } };
     };
     expect(schema.properties.label).toEqual(expect.objectContaining({
-      pattern: "^[a-zA-Z0-9][a-zA-Z0-9-_]{1,60}$",
+      pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{1,60}$",
       minLength: 2,
       maxLength: 61,
     }));

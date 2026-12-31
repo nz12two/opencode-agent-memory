@@ -81,9 +81,26 @@ export function buildUpdateNoticeMessage(args: {
     "Avise o usuário UMA VEZ, de forma curta e natural, nesta primeira resposta. Não repita esse aviso depois.",
     "Resuma o que mudou com base no changelog abaixo (fiel, sem inventar):",
     body,
+    "Segurança dos dados: esta atualização só substitui o código do plugin; memórias, journal e config do usuário ficam fora do pacote e são preservados. Se o changelog mencionar migração/remoção, leia o trecho antes de resumir e não afirme perda de dados sem base explícita no texto.",
     "</plugin_update_notice>",
   ].join("\n");
 }
+
+/**
+ * Fatos de segurança de dados injetados no aviso de update.
+ * Caminhos conferidos no código: memory.ts (~/.config/opencode/memory,
+ * .opencode/memory), journal.ts (~/.config/opencode/journal),
+ * plugin.ts (~/.config/opencode/agent-memory/update-notice.json).
+ * O pacote npm publica só o código (files: dist + CHANGELOG); os dados
+ * do usuário nunca vivem dentro do pacote.
+ */
+export const UPDATE_DATA_SAFETY_LINES = [
+  "SEGURANÇA DOS DADOS — FATO OBRIGATÓRIO (transmita quando o usuário perguntar se vai perder algo):",
+  "- Atualizar o plugin NÃO apaga memórias, journal, blocos, configuração nem qualquer dado do usuário. A atualização substitui apenas o código do plugin (a pasta dist do pacote npm, ou o clone/vendor do repositório).",
+  "- Os dados do usuário ficam FORA do código do plugin: memória global em ~/.config/opencode/memory/, memória do projeto em .opencode/memory/, journal em ~/.config/opencode/journal/ e configuração em ~/.config/opencode/agent-memory.json. Atualizar o pacote não toca nesses caminhos.",
+  "- O plugin não deleta memória automaticamente: archive e transição de estado são reversíveis; qualquer migração de schema é dry-run por padrão e gera backup antes de aplicar.",
+  "- Se o usuário perguntar se vai \"perder tudo\" ao atualizar: responda com clareza que NÃO perde, que só o código do plugin é substituído e que os dados ficam nos caminhos acima. É PROIBIDO afirmar que a atualização apaga/perde dados sem que o CHANGELOG da versão de destino diga isso explicitamente; se o CHANGELOG mencionar migração ou remoção, leia o trecho e explique o backup/procedimento — nunca generalize.",
+];
 
 export function buildAvailableUpdateMessage(args: {
   currentVersion: string;
@@ -94,8 +111,10 @@ export function buildAvailableUpdateMessage(args: {
     "<plugin_update_available>",
     `AÇÃO OBRIGATÓRIA (não ignore): há nova versão do plugin de memória no npm: ${args.currentVersion} → ${args.latestVersion} (${args.packageName}).`,
     "Na SUA PRÓXIMA RESPOSTA ao usuário, comece avisando isso em 1 linha curta e natural (ex.: \"ei, saiu atualização do plugin de memória: 0.6.0 → 0.7.1\").",
+    "Se a mensagem do usuário for uma pergunta sobre a versão instalada, responda a versão atual e a mais nova na mesma resposta, junto do aviso.",
     "Depois pergunte se ele quer atualizar agora. Não atualize sozinho.",
     "Se ele pedir para atualizar: explique o comando adequado ao setup dele (npm/bun install do pacote, ou atualizar o vendor local) e só execute com confirmação.",
+    ...UPDATE_DATA_SAFETY_LINES,
     "Não repita o aviso nas respostas seguintes.",
     "</plugin_update_available>",
   ].join("\n");
