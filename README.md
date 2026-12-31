@@ -1,5 +1,7 @@
 # opencode-agent-memory
 
+[![Discord: NZ Studios](https://img.shields.io/badge/Discord-NZ%20Studios-5865F2?logo=discord&logoColor=white)](https://discord.gg/nYD6A2mpVm)
+
 Letta-style editable memory blocks + append-only journal for [OpenCode](https://opencode.ai).
 Your agent keeps small, human-editable markdown blocks in context on every session, and can
 search past episodes (journal) on demand.
@@ -278,6 +280,13 @@ compact it with `memory_replace` or raise the limit deliberately.
 - Runtime/build: Bun (`bun run typecheck`, `bun run build`), TypeScript `tsc --noEmit`.
 - Tests: `bun test` (169 pass / 0 fail, 12 files) covering memory/journal/tools, integrity scan, backup/restore round-trip, concurrent writes, and legacy/minimal format reads.
 - Local-first: memory/journal stored as local markdown/JSON sidecars; no required external service.
+
+## Community
+
+Questions about memory setup, feedback, or bug reports? Join **NZ Studios**, the community hub for nz12two's projects — OpenCode tooling, Minecraft/AntiXray, dev and creation:
+
+- Discord: **<https://discord.gg/nYD6A2mpVm>**
+- Inside the server: `#❓-ajuda-opencode` (help forum) and `#🚀-atualizações` (release announcements).
 
 ## License
 
